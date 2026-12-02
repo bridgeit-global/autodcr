@@ -258,7 +258,13 @@ function letterFieldDisplayValue(
     return stripped || cleaned;
   }
   if (ph.id === "village_division") {
-    return cleaned.replace(/^(?:Village|Division|TPS schema)\s+/i, "").trim() || cleaned;
+    const bare =
+      cleaned.replace(/^(?:Village|Division|TPS schema)\s+/i, "").trim() ||
+      cleaned;
+    return formatPlaceNameForPrint(bare);
+  }
+  if (ph.id === "village" || ph.id === "division") {
+    return formatPlaceNameForPrint(cleaned);
   }
   return cleaned;
 }
@@ -1544,22 +1550,47 @@ function formatPlotCsCtsToken(
   return `${surveyKindLabelForPlot(plotBelongs)} ${cleaned}`;
 }
 
+/**
+ * Print place / village / division / TPS schema names in Title Case.
+ * Stored keys stay UPPERCASE (e.g. `KURLA - 4`); print as `Kurla - 4`.
+ * Words split on spaces, hyphens, and slashes; pure numbers stay as-is.
+ */
+export function formatPlaceNameForPrint(name: string): string {
+  const cleaned = name.trim().replace(/\s+/g, " ");
+  if (!cleaned) return "";
+  return cleaned
+    .split(/(\s+|[-/])/)
+    .map((part) => {
+      if (!part || /^[\s\-/]+$/.test(part)) return part;
+      if (/^\d+[A-Za-z]?$/i.test(part)) {
+        const m = part.match(/^(\d+)([A-Za-z]*)$/i);
+        if (!m) return part;
+        return m[1] + (m[2] ? m[2].toUpperCase() : "");
+      }
+      return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+    })
+    .join("");
+}
+
 /** Same plotBelongsTo rule as Project Details: Village / Division / TPS schema. */
 export function formatVillageDivisionForPlot(
   villageOrDivision: string,
   plotBelongs: unknown
 ): string {
-  const cleaned = villageOrDivision.trim();
-  if (!cleaned) return "";
-  if (/^(?:Village|Division|TPS schema)\b/i.test(cleaned)) return cleaned;
+  const raw = villageOrDivision.trim().replace(/\s+/g, " ");
+  if (!raw) return "";
+  const stripped =
+    raw.replace(/^(?:Village|Division|TPS schema)\s+/i, "").trim() || raw;
+  const place = formatPlaceNameForPrint(stripped);
+  if (!place) return "";
   switch (String(plotBelongs ?? "").trim()) {
     case "CS No.":
-      return `Division ${cleaned}`;
+      return `Division ${place}`;
     case "F.P.No":
-      return `TPS schema ${cleaned}`;
+      return `TPS schema ${place}`;
     case "CTS No.":
     default:
-      return `Village ${cleaned}`;
+      return `Village ${place}`;
   }
 }
 
@@ -1657,12 +1688,17 @@ function formatVillageDivisionToken(
  */
 function formatTpsNoToken(villageOrTps: string, plotBelongs: unknown): string {
   if (String(plotBelongs ?? "").trim() !== "F.P.No") return "";
-  const cleaned = villageOrTps.trim();
+  const cleaned = villageOrTps.trim().replace(/\s+/g, " ");
   if (!cleaned) return "";
-  if (/Town Planning Scheme No/i.test(cleaned)) return cleaned.startsWith(" ")
-    ? cleaned
-    : ` ${cleaned}`;
-  return ` Town Planning Scheme No. ${cleaned}`;
+  if (/Town Planning Scheme No/i.test(cleaned)) {
+    const withoutPhrase = cleaned
+      .replace(/^\s*Town Planning Scheme No\.?\s*/i, "")
+      .trim();
+    const place = formatPlaceNameForPrint(withoutPhrase || cleaned);
+    return place ? ` Town Planning Scheme No. ${place}` : "";
+  }
+  const place = formatPlaceNameForPrint(cleaned);
+  return place ? ` Town Planning Scheme No. ${place}` : "";
 }
 
 function assignCatalogField(
@@ -1739,7 +1775,22 @@ export function catalogPlaceholderFieldMap(
       assignCatalogField(out, ph, value);
       continue;
     }
-    // {{VILLAGE}} / {{DIVISION}} stay as bare place names (meta labels supply the type).
+    // {{VILLAGE}} / {{DIVISION}} stay as bare Title Case place names (meta labels supply the type).
+    if (
+      ph.token === "{{VILLAGE}}" ||
+      ph.id === "village" ||
+      ph.token === "{{DIVISION}}" ||
+      ph.id === "division"
+    ) {
+      if (!value) continue;
+      const stripped =
+        value.replace(/^(?:Village|Division|TPS schema)\s+/i, "").trim() ||
+        value;
+      value = formatPlaceNameForPrint(stripped);
+      if (!value) continue;
+      assignCatalogField(out, ph, value);
+      continue;
+    }
     if (!value) continue;
     assignCatalogField(out, ph, value);
   }

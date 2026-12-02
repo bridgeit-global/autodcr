@@ -11,7 +11,10 @@ import {
   stripTrailingAddressPunctuation,
 } from "@/app/utils/applicantRecordFields";
 import { buildBuildingProposalToHeaderLines } from "@/app/utils/cleanAppointmentLetterTypes";
-import { formatVillageDivisionForPlot } from "@/app/utils/applicationCatalog";
+import {
+  formatPlaceNameForPrint,
+  formatVillageDivisionForPlot,
+} from "@/app/utils/applicationCatalog";
 import {
   templateConsultantApplicantKeywords,
   templateTypeToPdfTokenSuffix,
@@ -326,7 +329,6 @@ function joinProposedCsOrCtsNos(source?: ApplicationPreviewSource): string {
   return "";
 }
 
-/** Subject line: village like `KURLA - 4` → `Kurla - 4` (first letter only capitalised on name part). */
 /**
  * Subject line survey numbers: two items → `338 & 340`; three or more → `2, 3, 4 & 6`.
  */
@@ -442,7 +444,9 @@ export function mapApplicationPreviewFields(
     ZoneName: savePlot.zone || "-",
     OfficeAddress: projectInfo.propertyAddress || "-",
     CTSNo: ctsNo || source.applicationNo || "-",
-    VillageName: savePlot.villageName || "-",
+    VillageName: savePlot.villageName
+      ? formatPlaceNameForPrint(savePlot.villageName)
+      : "-",
     TalukaName: "-",
     DistrictName: "Mumbai",
     RoadWidth: "-",
@@ -2046,11 +2050,14 @@ function resolveLetterheadUrlFromHtml(
  * matches the on-screen pagination exactly.
  */
 function htmlLooksLikeAppointmentLetter(html: string): boolean {
+  // Do NOT key off subject-reference-table — Supervision / PAC / Notice forms
+  // use it too and would be misclassified as letters (densify skipped, C.C.
+  // break-inside:avoid → orphan page).
+  const markup = htmlMarkupForLayoutDetection(html);
   return (
-    html.includes("letter-header") ||
-    html.includes("subject-reference-table") ||
-    html.includes("eeb-tab-line") ||
-    html.includes("acceptance-letter-body")
+    markup.includes("letter-header") ||
+    markup.includes("eeb-tab-line") ||
+    markup.includes("acceptance-letter-body")
   );
 }
 
@@ -2223,7 +2230,10 @@ function injectPaginatedStyles(
     width: 100% !important;
     max-width: 100% !important;
     text-align: justify !important;
-    line-height: 1.3 !important;
+    text-justify: inter-word !important;
+    text-align-last: left !important;
+    hyphens: none !important;
+    line-height: 1.5 !important;
   }
   .pagedjs_page_content .eeb-tab-line.opening,
   .pagedjs_page_content .eeb-tab-line.acceptance-body {
@@ -2724,6 +2734,74 @@ function injectPaginatedStyles(
       : ""
   }
 
+  /*
+   * Shared lead column (demo PDF ~0.6in): To address + Sub/Project/Ref values
+   * start on the same vertical line for every HTML app.
+   */
+  .pagedjs_page_content {
+    --letter-lead-col: 0.6in;
+  }
+  .pagedjs_page_content .to-row .to-label,
+  .pagedjs_page_content .to-label,
+  .pagedjs_page_content .subject-table .label,
+  .pagedjs_page_content td.label {
+    width: var(--letter-lead-col) !important;
+    min-width: var(--letter-lead-col) !important;
+    max-width: var(--letter-lead-col) !important;
+    white-space: nowrap !important;
+    text-align: left !important;
+    vertical-align: top !important;
+    box-sizing: border-box !important;
+    padding-right: 0 !important;
+  }
+  .pagedjs_page_content .to-row,
+  .pagedjs_page_content .subject-box .subject-table,
+  .pagedjs_page_content table.subject-table {
+    table-layout: fixed !important;
+    width: 100% !important;
+  }
+  .pagedjs_page_content .to-row .to-content,
+  .pagedjs_page_content .to-content,
+  .pagedjs_page_content .subject-table .subject-text,
+  .pagedjs_page_content .subject-table td:last-child {
+    text-align: left !important;
+    vertical-align: top !important;
+  }
+  .pagedjs_page_content .subject-reference-table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    table-layout: fixed !important;
+    margin: 8px 0 10px !important;
+  }
+  .pagedjs_page_content .subject-reference-table tbody {
+    display: table-row-group !important;
+  }
+  .pagedjs_page_content .subject-reference-table tr {
+    display: table-row !important;
+  }
+  .pagedjs_page_content .subject-reference-table td {
+    display: table-cell !important;
+    padding: 0.25em 0 1em !important;
+    line-height: 1.5 !important;
+    vertical-align: top !important;
+  }
+  .pagedjs_page_content .subject-reference-table .sr-label {
+    display: table-cell !important;
+    width: var(--letter-lead-col) !important;
+    min-width: var(--letter-lead-col) !important;
+    max-width: var(--letter-lead-col) !important;
+    white-space: nowrap !important;
+    text-align: left !important;
+    font-weight: normal !important;
+    padding-right: 0 !important;
+    box-sizing: border-box !important;
+  }
+  .pagedjs_page_content .subject-reference-table .sr-value {
+    display: table-cell !important;
+    text-align: left !important;
+    overflow-wrap: break-word !important;
+  }
+
   /* Forms (IOD, Concession, etc.) must be allowed to split or Paged.js hides the document. */
   ${
     letterLayout
@@ -2755,7 +2833,32 @@ function injectPaginatedStyles(
     break-before: auto !important;
     page-break-before: auto !important;
   }
-  /* Keep appointment DSC pocket (180×60); minimal outer air for page-1 fit. */
+  /*
+   * C.C. label + address: auto table layout so width:1% shrink-wraps "C. C. to:".
+   * Fixed layout (old shared CSS) collapses the label column and the text
+   * overlaps the address — every appointment/acceptance app.
+   */
+  .pagedjs_page_content .cc-table,
+  .pagedjs_page_content .cc-row {
+    table-layout: auto !important;
+    width: 100% !important;
+  }
+  .pagedjs_page_content .cc-table .cc-label,
+  .pagedjs_page_content .cc-row .cc-label,
+  .pagedjs_page_content td.cc-label {
+    width: 1% !important;
+    max-width: none !important;
+    white-space: nowrap !important;
+    vertical-align: top !important;
+    padding-right: 8px !important;
+  }
+  .pagedjs_page_content .cc-table .cc-content,
+  .pagedjs_page_content .cc-row .cc-content,
+  .pagedjs_page_content td.cc-content {
+    width: auto !important;
+    vertical-align: top !important;
+  }
+  /* Keep appointment DSC pocket (180×60); minimal outer air. */
   .pagedjs_page_content .dsc-stamp-slot {
     width: 180px !important;
     height: 60px !important;
@@ -2763,30 +2866,34 @@ function injectPaginatedStyles(
     margin-bottom: 2px !important;
   }
   /*
-   * Global densify for EVERY letterheaded form (Supervision, Document Checklist,
-   * Plot Area, Notice/Plinth/DCC, …). Equal 10.5pt; fit page 1 via tight lh /
-   * near-zero vertical margins — never shrink meta to 9pt.
+   * Global letter typography for EVERY letterheaded form (Supervision, Document
+   * Checklist, Plot Area, Notice/Plinth/DCC, …). Match demo appointment PDF:
+   * 10pt / line-height 1.5, Word-style inter-word justify, near-zero vertical
+   * margins — never shrink meta to 9pt. Spill to page 2 if needed.
    */
   .pagedjs_page_content,
   .pagedjs_page_content .page,
   .pagedjs_page_content main.page {
-    font-size: 10.5pt !important;
-    line-height: 1.06 !important;
+    font-size: 10pt !important;
+    line-height: 1.5 !important;
   }
   .pagedjs_page_content .annexure {
     margin: 0 !important;
-    line-height: 1.05 !important;
-    font-size: 10.5pt !important;
+    line-height: 1.5 !important;
+    font-size: 10pt !important;
+    text-align: center !important;
   }
   .pagedjs_page_content .form-title {
     margin: 0 0 1px !important;
-    font-size: 11.5pt !important;
-    line-height: 1.05 !important;
+    font-size: 11pt !important;
+    line-height: 1.5 !important;
+    text-align: center !important;
   }
   .pagedjs_page_content .form-subtitle {
     margin: 0 0 2px !important;
-    font-size: 10.5pt !important;
-    line-height: 1.05 !important;
+    font-size: 10pt !important;
+    line-height: 1.5 !important;
+    text-align: center !important;
   }
   .pagedjs_page_content .to-block {
     margin: 0 0 1px !important;
@@ -2794,63 +2901,201 @@ function injectPaginatedStyles(
   .pagedjs_page_content .to-block .to-label,
   .pagedjs_page_content .to-block .to-content p {
     margin: 0 !important;
-    line-height: 1.05 !important;
+    line-height: 1.5 !important;
+    text-align: left !important;
   }
-  .pagedjs_page_content .meta-table {
+  /* Stacked form To: indent address to the shared value column. */
+  .pagedjs_page_content .to-block > .to-content {
+    margin-left: var(--letter-lead-col) !important;
+  }
+  /* PDF key/value (Name/Address/meta): right-aligned shrink-wrap + colon column. */
+  .pagedjs_page_content .meta-table,
+  .pagedjs_page_content .label-value-table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    table-layout: auto !important;
     margin: 0 0 1px !important;
   }
-  .pagedjs_page_content .meta-table td {
-    padding: 0 !important;
-    line-height: 1.05 !important;
+  .pagedjs_page_content .meta-table td,
+  .pagedjs_page_content .label-value-table td {
+    padding: 0.15em 0 !important;
+    line-height: 1.5 !important;
     vertical-align: top !important;
+    font-size: 10pt !important;
+  }
+  .pagedjs_page_content .meta-table .lbl,
+  .pagedjs_page_content .field-label {
+    width: 1% !important;
+    max-width: none !important;
+    white-space: nowrap !important;
+    text-align: right !important;
+    font-weight: normal !important;
+    padding-right: 6px !important;
+    font-size: 10pt !important;
+    line-height: 1.5 !important;
+  }
+  .pagedjs_page_content .meta-colon,
+  .pagedjs_page_content .field-colon {
+    width: 10px !important;
+    text-align: center !important;
+    font-weight: normal !important;
+    white-space: nowrap !important;
+    padding: 0.15em 4px !important;
   }
   .pagedjs_page_content .meta-table td:last-child,
-  .pagedjs_page_content .meta-table .value-bold,
-  .pagedjs_page_content .meta-table .lbl {
-    font-size: 10.5pt !important;
-    line-height: 1.05 !important;
+  .pagedjs_page_content .field-value {
+    text-align: left !important;
     word-break: break-word !important;
     overflow-wrap: anywhere !important;
+    font-size: 10pt !important;
+    line-height: 1.5 !important;
+  }
+  .pagedjs_page_content .meta-table .value-bold,
+  .pagedjs_page_content .field-value .value-bold {
+    font-weight: bold !important;
+  }
+  /*
+   * Subject/Project/Ref on letterheaded forms — same --letter-lead-col as To.
+   */
+  .pagedjs_page_content .subject-reference-table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    table-layout: fixed !important;
+    margin: 0 0 8px !important;
+  }
+  .pagedjs_page_content .subject-reference-table tbody {
+    display: table-row-group !important;
+  }
+  .pagedjs_page_content .subject-reference-table tr {
+    display: table-row !important;
+  }
+  .pagedjs_page_content .subject-reference-table td {
+    display: table-cell !important;
+    padding: 0.25em 0 1em !important;
+    line-height: 1.5 !important;
+    vertical-align: top !important;
+    font-size: 10pt !important;
+  }
+  .pagedjs_page_content .sr-label {
+    display: table-cell !important;
+    width: var(--letter-lead-col) !important;
+    min-width: var(--letter-lead-col) !important;
+    max-width: var(--letter-lead-col) !important;
+    white-space: nowrap !important;
+    text-align: left !important;
+    font-weight: normal !important;
+    padding-right: 0 !important;
+    font-size: 10pt !important;
+    line-height: 1.5 !important;
+    box-sizing: border-box !important;
+  }
+  .pagedjs_page_content .sr-value {
+    display: table-cell !important;
+    text-align: left !important;
+    word-break: break-word !important;
+    overflow-wrap: anywhere !important;
+    font-size: 10pt !important;
+    line-height: 1.5 !important;
+  }
+  .pagedjs_page_content .sr-value .value-bold {
+    font-weight: bold !important;
   }
   .pagedjs_page_content > p,
   .pagedjs_page_content .page > p,
   .pagedjs_page_content main.page > p {
     margin: 0 !important;
-    line-height: 1.06 !important;
+    line-height: 1.5 !important;
+    text-align: justify !important;
+    text-justify: inter-word !important;
+    text-align-last: left !important;
+    hyphens: none !important;
   }
   .pagedjs_page_content .body-indent {
     text-indent: 0.5in !important;
+    text-align: justify !important;
+    text-justify: inter-word !important;
+    text-align-last: left !important;
+    hyphens: none !important;
+    line-height: 1.5 !important;
   }
   .pagedjs_page_content .closing {
     margin-top: 0 !important;
   }
   .pagedjs_page_content .closing > p {
     margin: 0 !important;
-    line-height: 1.05 !important;
+    line-height: 1.5 !important;
+    text-align: left !important;
   }
   .pagedjs_page_content .sig {
     margin-top: 0 !important;
   }
   .pagedjs_page_content .sig > p {
     margin: 0 !important;
-    line-height: 1.05 !important;
+    line-height: 1.5 !important;
+    text-align: left !important;
   }
   .pagedjs_page_content .closing .cc {
     margin-top: 0 !important;
   }
   .pagedjs_page_content .closing .cc p {
     margin: 0 !important;
-    line-height: 1.05 !important;
+    line-height: 1.5 !important;
+    text-align: left !important;
   }
   .pagedjs_page_content .signer-role,
   .pagedjs_page_content .architect-block .meta-line,
   .pagedjs_page_content .consultant-block .meta-line {
     margin: 0 !important;
-    line-height: 1.05 !important;
+    line-height: 1.5 !important;
+    text-align: left !important;
   }
   .pagedjs_page_content p {
     orphans: 1;
     widows: 1;
+  }
+  /*
+   * Opt-in densify (main.page.letter-dense): Supervision memos + Architect PAC.
+   * Keep 10pt; lh 1.25 + tight Sub/Ref so CC/Date fit on page 1.
+   */
+  .pagedjs_page_content .letter-dense,
+  .pagedjs_page_content .letter-dense.page,
+  .pagedjs_page_content main.page.letter-dense {
+    line-height: 1.25 !important;
+  }
+  .pagedjs_page_content .letter-dense .annexure,
+  .pagedjs_page_content .letter-dense .form-title,
+  .pagedjs_page_content .letter-dense .form-subtitle,
+  .pagedjs_page_content .letter-dense .to-block .to-label,
+  .pagedjs_page_content .letter-dense .to-block .to-content p,
+  .pagedjs_page_content .letter-dense > p,
+  .pagedjs_page_content .letter-dense p.body-indent,
+  .pagedjs_page_content .letter-dense .meta-table td,
+  .pagedjs_page_content .letter-dense .meta-table .lbl,
+  .pagedjs_page_content .letter-dense .meta-table .meta-colon,
+  .pagedjs_page_content .letter-dense .meta-table td:last-child,
+  .pagedjs_page_content .letter-dense .subject-reference-table td,
+  .pagedjs_page_content .letter-dense .closing > p,
+  .pagedjs_page_content .letter-dense .sig > p,
+  .pagedjs_page_content .letter-dense .closing .cc p,
+  .pagedjs_page_content .letter-dense .cc p,
+  .pagedjs_page_content .letter-dense .signer-role,
+  .pagedjs_page_content .letter-dense .architect-block .meta-line,
+  .pagedjs_page_content .letter-dense .consultant-block .meta-line {
+    line-height: 1.25 !important;
+  }
+  .pagedjs_page_content .letter-dense .subject-reference-table {
+    margin: 0 0 1px !important;
+  }
+  .pagedjs_page_content .letter-dense .subject-reference-table td {
+    padding: 0.15em 0 !important;
+  }
+  /* One blank line between Date and C.C. on Supervision memos. */
+  .pagedjs_page_content .letter-dense .closing > .cc {
+    margin-top: 1em !important;
+  }
+  /* Owner Personal ID: left-align keys (global meta/label-value stays right). */
+  .pagedjs_page_content .keys-left .field-label {
+    text-align: left !important;
   }`
   }
 
@@ -3170,10 +3415,14 @@ export async function generateApplicationPreviewHtml(
   ) {
     return injectPlumberPreviewPages(rawHtml, letterheadUrl, showLetterhead);
   }
-  const letterLayout =
-    catalogDoc?.letter_variant === "appointment" ||
-    catalogDoc?.letter_variant === "acceptance" ||
-    htmlLooksLikeAppointmentLetter(rawHtml);
+  // Catalog letter_variant wins: forms (Supervision, PAC, Notice, …) stay
+  // letterLayout=false so letter-dense + form margins apply. Do not OR with
+  // HTML sniff when a catalog row exists — subject-reference-table alone used
+  // to force letter mode and push C.C. onto page 2.
+  const letterLayout = catalogDoc
+    ? catalogDoc.letter_variant === "appointment" ||
+      catalogDoc.letter_variant === "acceptance"
+    : htmlLooksLikeAppointmentLetter(rawHtml);
   return injectPaginatedStyles(rawHtml, templateType, letterheadUrl, {
     showLetterhead,
     letterLayout,
