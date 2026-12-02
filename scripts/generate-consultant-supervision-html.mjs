@@ -9,40 +9,60 @@ import path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "..", "html", "General", "consultants");
 
-const CSS = `
+/** Default letterheaded-form rhythm (Notice, etc.). */
+const CSS_LH = "1.5";
+/** Opt-in densify for Supervision + Architect PAC (pipeline .letter-dense). */
+const CSS_LH_DENSE = "1.25";
+
+function buildCss(lineHeight) {
+  const note =
+    lineHeight === CSS_LH_DENSE
+      ? "Match pipeline letter-dense: 10pt / lh 1.25 (Supervision / PAC fit page 1)."
+      : "Match pipeline letter typography: 10pt / lh 1.5, Word-style inter-word justify.";
+  return `
 @page { size:A4; margin:17mm; }
 *{box-sizing:border-box}
-/* Match pipeline densify: equal 10.5pt, tight lh, near-zero vertical air. */
-body{margin:0;background:#fff;color:#111;font-family:"Times New Roman",Times,serif;font-size:10.5pt;line-height:1.06}
+/* ${note} */
+body{margin:0;background:#fff;color:#111;font-family:"Times New Roman",Times,serif;font-size:10pt;line-height:${lineHeight}}
 .page{width:210mm;min-height:0;margin:14px auto;background:#fff;padding:17mm}
-.form-title{text-align:center;font-weight:bold;text-decoration:underline;font-size:11.5pt;margin:0 0 1px;line-height:1.05}
-.annexure{text-align:center;font-weight:bold;margin:0;line-height:1.05;font-size:10.5pt}
+.form-title{text-align:center;font-weight:bold;text-decoration:underline;font-size:11pt;margin:0 0 1px;line-height:${lineHeight}}
+.annexure{text-align:center;font-weight:bold;margin:0;line-height:${lineHeight};font-size:10pt}
 .bold{font-weight:bold}
 .value-bold{font-weight:bold}
 .cc-label{font-weight:normal}
+:root,body,.page{--letter-lead-col:0.6in}
 .to-block{margin:0 0 1px}
-.to-block .to-label{margin:0;padding:0;line-height:1.05}
-.to-block .to-content{margin-left:0.4in}
-.to-block .to-content p{margin:0;padding:0;line-height:1.05;font-weight:bold}
-p{margin:0;line-height:1.06}
-.body-indent{text-indent:0.5in}
-.meta-table{border-collapse:collapse;width:100%;margin:0 0 1px}
-.meta-table td{padding:0;vertical-align:top;line-height:1.05;font-size:10.5pt;word-break:break-word;overflow-wrap:anywhere}
-.meta-table .lbl{width:1%;white-space:nowrap;padding-right:6px;font-weight:normal;font-size:10.5pt}
+.to-block .to-label{margin:0;padding:0;line-height:${lineHeight};text-align:left}
+.to-block .to-content{margin-left:var(--letter-lead-col)}
+.to-block .to-content p{margin:0;padding:0;line-height:${lineHeight};font-weight:bold;text-align:left}
+p{margin:0;line-height:${lineHeight};text-align:justify;text-justify:inter-word;text-align-last:left;hyphens:none}
+.body-indent{text-indent:0.5in;text-align:justify;text-justify:inter-word;text-align-last:left;hyphens:none;line-height:${lineHeight}}
+.meta-table{border-collapse:collapse;width:100%;table-layout:auto;margin:0 0 1px}
+.subject-reference-table{border-collapse:collapse;width:100%;table-layout:fixed;margin:0 0 1px}
+.meta-table td,.subject-reference-table td{padding:0.15em 0;vertical-align:top;line-height:${lineHeight};font-size:10pt}
+.meta-table .lbl{width:1%;white-space:nowrap;padding-right:6px;font-weight:normal;font-size:10pt;text-align:right}
+.subject-reference-table .sr-label{width:var(--letter-lead-col);min-width:var(--letter-lead-col);max-width:var(--letter-lead-col);white-space:nowrap;padding-right:0;font-weight:normal;font-size:10pt;text-align:left;box-sizing:border-box}
+.meta-table .meta-colon{width:10px;text-align:center;font-weight:normal;white-space:nowrap;padding:0.15em 4px}
+.meta-table td:last-child,.subject-reference-table .sr-value{text-align:left;word-break:break-word;overflow-wrap:anywhere}
 .closing{margin-top:0}
-.closing>p{margin:0;line-height:1.05}
+.closing>p{margin:0;line-height:${lineHeight};text-align:left}
 .sig{margin-top:0}
-.sig>p{margin:0;line-height:1.05}
-.sig .signer-role{margin:0;font-weight:bold;line-height:1.05}
-.sig .architect-block .meta-line,.sig .consultant-block .meta-line{margin:0;line-height:1.05}
+.sig>p{margin:0;line-height:${lineHeight};text-align:left}
+.sig .signer-role{margin:0;font-weight:bold;line-height:${lineHeight};text-align:left}
+.sig .architect-block .meta-line,.sig .consultant-block .meta-line{margin:0;line-height:${lineHeight};text-align:left}
 .sig .meta-label{font-weight:normal}
-.cc{margin-top:0}
-.cc p{margin:0;line-height:1.05}
+.cc{margin-top:${lineHeight === CSS_LH_DENSE ? "1em" : "0"}}
+.closing>.cc{margin-top:${lineHeight === CSS_LH_DENSE ? "1em" : "0"}}
+.cc p{margin:0;line-height:${lineHeight};text-align:left}
 .dsc-stamp-slot{width:180px;height:60px;margin:2px 0}
 .dsc-stamp-slot--owner,.dsc-stamp-slot--consultant{margin-top:2px;margin-bottom:2px}
-.form-subtitle{text-align:center;font-size:10.5pt;margin:0 0 2px;line-height:1.05}
+.form-subtitle{text-align:center;font-size:10pt;margin:0 0 2px;line-height:${lineHeight}}
 @media print{body{background:#fff}.page{width:auto;min-height:auto;margin:0;padding:0}}
 `.trim();
+}
+
+const CSS = buildCss(CSS_LH);
+const CSS_DENSE = buildCss(CSS_LH_DENSE);
 
 const vb = (t) => `<span class="value-bold">${t}</span>`;
 const dscSlot = () => `<div class="dsc-stamp-slot" aria-hidden="true"></div>`;
@@ -53,7 +73,6 @@ const architectSignerBlock = () => `<div class="architect-block">
 <p class="meta-line"><span class="meta-label">Valid upto:</span> ${vb("{{ARCHITECT_LS_VALIDITY}}")}</p>
 <p>Date: ${vb("{{LETTER_DATE}}")}</p>
 </div>`;
-const architectCcBlock = () => architectSignerBlock();
 const consultantSignerBlock = (roleLabel, nameToken) => `<div class="consultant-block">
 <p class="signer-role">${roleLabel}</p>
 <p class="meta-line"><span class="meta-label">Name:</span> ${vb(nameToken)}</p>
@@ -80,37 +99,42 @@ const bpToBlock = () => `<div class="to-block">
 <p>${vb("{{BP_ADDRESS_LINE_3}}")}</p>
 </div>
 </div>`;
+const metaRow = (label, value) =>
+  `<tr><td class="lbl">${label}</td><td class="meta-colon">:</td><td>${value}</td></tr>`;
 const metaTable = () => `<table class="meta-table">
-<tr><td class="lbl">Full Particular of the work</td><td>${vb("{{PROJECT_TITLE}}")}</td></tr>
-<tr><td class="lbl">Plot No./ C.S. No./ C.T.S. No. / F.P No.</td><td>${vb("{{PLOT_NO}}")} / ${vb("{{CS_NO}}")} / ${vb("{{CTS_NO}}")} / ${vb("{{FP_NO}}")}</td></tr>
-<tr><td class="lbl">Division/ Village/ T.P. Scheme No.</td><td>${vb("{{DIVISION}}")} / ${vb("{{VILLAGE}}")} / ${vb("{{TPS_NO}}")}</td></tr>
-<tr><td class="lbl">Type of Development</td><td>${vb("{{TYPE_OF_DEVELOPMENT}}")}</td></tr>
-<tr><td class="lbl">Road Name</td><td>${vb("{{PROPERTY_ADDRESS}}")}</td></tr>
-<tr><td class="lbl">Ward</td><td>${vb("{{WARD}}")}</td></tr>
+${metaRow("Full Particular of the work", vb("{{PROJECT_TITLE}}"))}
+${metaRow("Plot No./ C.S. No./ C.T.S. No. / F.P No.", `${vb("{{PLOT_NO}}")} / ${vb("{{CS_NO}}")} / ${vb("{{CTS_NO}}")} / ${vb("{{FP_NO}}")}`)}
+${metaRow("Division/ Village/ T.P. Scheme No.", `${vb("{{DIVISION}}")} / ${vb("{{VILLAGE}}")} / ${vb("{{TPS_NO}}")}`)}
+${metaRow("Type of Development", vb("{{TYPE_OF_DEVELOPMENT}}"))}
+${metaRow("Road Name", vb("{{PROPERTY_ADDRESS}}"))}
+${metaRow("Ward", vb("{{WARD}}"))}
 </table>`;
-const ownerCcLines = () => `<p><span class="bold">{{OWNER_OR_DEVELOPER}}</span></p>
-<p>${vb("{{APPLICANT_NAME}}")},</p>
-<p>${vb("{{OWNER_FIRM}}")}</p>
-<p>${vb("{{OWNER_ADDRESS_LINE_1}}")}</p>
-<p>${vb("{{OWNER_ADDRESS_LINE_2}}")}</p>
-<p>${vb("{{OWNER_ADDRESS_LINE_3}}")}</p>`;
-const wrap = (title, body) => `<!doctype html>
+const subjectReference = (subjectHtml, refHtml) => `<table class="subject-reference-table">
+<tr><td class="sr-label">Subject:</td><td class="sr-value">${subjectHtml}</td></tr>
+<tr><td class="sr-label">Reference:</td><td class="sr-value">${refHtml}</td></tr>
+</table>`;
+const wrap = (title, body, opts = {}) => {
+  const dense = Boolean(opts.dense);
+  const css = dense ? CSS_DENSE : CSS;
+  const pageClass = dense ? "page letter-dense" : "page";
+  return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title}</title>
 <style>
-${CSS}
+${css}
 </style>
 </head>
 <body>
-<main class="page">
+<main class="${pageClass}">
 ${body}
 </main>
 </body>
 </html>
 `;
+};
 
 const roles = [
   { slug: "architect", title: "Architect", kind: "architect" },
@@ -230,8 +254,7 @@ function architectBody() {
 <div class="annexure">ANNEXURE 2</div>
 <div class="form-title">FORM OF SUPERVISION ACCEPTANCE</div>
 ${bpToBlock()}
-<p>Subject:&nbsp;&nbsp;${vb("Acceptance of Supervision")}</p>
-<p>Reference:&nbsp;&nbsp;Proposal File No. ${vb("{{FILE_NO}}")}</p>
+${subjectReference(vb("Acceptance of Supervision"), `Proposal File No. ${vb("{{FILE_NO}}")}`)}
 <p>Dear Sir,</p>
 <p class="body-indent">The development work of the</p>
 ${metaTable()}
@@ -254,29 +277,28 @@ ${architectSignerBlock()}`,
 }
 
 function consultantBody(r) {
-  const bodyPara =
-    r.kind === "plumber"
-      ? `<p class="body-indent">This is in reference to the letter of appointment issued by the ${vb("{{OWNER_OR_DEVELOPER}}")}, I hereby confirm having agreed to act as ${r.actAs} for the above proposal.</p>`
-      : `<p class="body-indent">With reference to the letter of our appointment dated ${vb("{{APPOINTMENT_DATE}}")} addressed to you, by the ${vb("{{OWNER_OR_DEVELOPER}}")}, I hereby confirm that I have agreed to act as ${r.actAs} for the above proposal.</p>`;
-  const extra = r.extra ? `<p class="body-indent">${r.extra}</p>` : "";
+  // Same form as Architect (FORM OF SUPERVISION ACCEPTANCE); only annexure + signer differ.
   return `
 <div class="annexure">${r.annexure}</div>
-<div class="form-title">SUPERVISION MEMO OF ${r.title.toUpperCase()}</div>
+<div class="form-title">FORM OF SUPERVISION ACCEPTANCE</div>
 ${bpToBlock()}
-<p>Subject:&nbsp;&nbsp;${vb("Acceptance of Supervision")}</p>
-<p>Reference:&nbsp;&nbsp;Proposal File No. ${vb("{{FILE_NO}}")}</p>
+${subjectReference(vb("Acceptance of Supervision"), `Proposal File No. ${vb("{{FILE_NO}}")}`)}
+<p>Dear Sir,</p>
+<p class="body-indent">The development work of the</p>
 ${metaTable()}
-${bodyPara}
-${extra}
+<p class="body-indent">will be carried out under my supervision. All the materials (type and grade) and the workmanship of the work will generally tally with the general specifications submitted along with the plans and the work will be carried out according to the sanctioned plans. I shall be responsible for the execution of the work in all respects.</p>
 <p class="body-indent">This is for your information &amp; record please.</p>
 ${closing(
   `<p>For ${vb("{{CONSULTANT_FIRM}}")},</p>
 ${dscSlot()}
 ${consultantSignerBlock(r.title, r.nameToken)}`,
   `<div class="cc">
-<p><span class="cc-label">C.C. to:</span></p>
-${ownerCcLines()}
-${architectCcBlock()}
+<p><span class="cc-label">C.C. to:</span>&nbsp;&nbsp;<span class="bold">{{OWNER_OR_DEVELOPER}}</span></p>
+<p>${vb("{{APPLICANT_NAME}}")},</p>
+<p>${vb("{{OWNER_FIRM}}")}</p>
+<p>${vb("{{OWNER_ADDRESS_LINE_1}}")}</p>
+<p>${vb("{{OWNER_ADDRESS_LINE_2}}")}</p>
+<p>${vb("{{OWNER_ADDRESS_LINE_3}}")}</p>
 </div>`
 )}
 `;
@@ -287,8 +309,7 @@ function plotAreaCertificateBody() {
 <div class="annexure">ANNEXURE 3</div>
 <div class="form-title">PLOT AREA CERTIFICATE</div>
 ${bpToBlock()}
-<p>Subject:&nbsp;&nbsp;${vb("Acceptance of Supervision")}</p>
-<p>Reference:&nbsp;&nbsp;Proposal File No. ${vb("{{FILE_NO}}")}</p>
+${subjectReference(vb("Acceptance of Supervision"), `Proposal File No. ${vb("{{FILE_NO}}")}`)}
 ${metaTable()}
 <p class="body-indent">I have submitted a proposal on behalf of my/our client Shri/M/s. ${vb("{{CLIENT_NAME}}")} for the proposed development on the above referred plot.</p>
 <p class="body-indent">The area of the plot is ${vb("{{PLOT_AREA}}")} sq. m as per the P.R. Cards obtained from city Survey office dated ${vb("{{DATE_OF_PRC}}")}.</p>
@@ -308,7 +329,11 @@ for (const r of roles) {
   await mkdir(dir, { recursive: true });
   const title = `Supervision Memo Of ${r.title}`;
   const body = r.kind === "architect" ? architectBody() : consultantBody(r);
-  await writeFile(path.join(dir, "supervision-memo.html"), wrap(title, body), "utf8");
+  await writeFile(
+    path.join(dir, "supervision-memo.html"),
+    wrap(title, body, { dense: true }),
+    "utf8"
+  );
   console.log("wrote", path.join("General/consultants", r.slug, "supervision-memo.html"));
 }
 
@@ -384,7 +409,7 @@ for (const r of noticeRoles) {
   await mkdir(dir, { recursive: true });
   await writeFile(
     path.join(dir, "plot-area-certificate.html"),
-    wrap("Plot Area Certificate", plotAreaCertificateBody()),
+    wrap("Plot Area Certificate", plotAreaCertificateBody(), { dense: true }),
     "utf8"
   );
   console.log("wrote", "General/consultants/architect/plot-area-certificate.html");

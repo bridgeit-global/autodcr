@@ -19,41 +19,48 @@ const ARCH_OUT = path.resolve(
 const CSS = `
 @page { size:A4; margin:17mm; }
 *{box-sizing:border-box}
-/* Match pipeline densify: equal 10.5pt, tight lh, near-zero vertical air — every letterheaded form. */
-body{margin:0;background:#fff;color:#111;font-family:"Times New Roman",Times,serif;font-size:10.5pt;line-height:1.06}
+/* Match pipeline letter typography: 10pt / lh 1.5, Word-style inter-word justify. */
+body{margin:0;background:#fff;color:#111;font-family:"Times New Roman",Times,serif;font-size:10pt;line-height:1.5}
 .page{width:210mm;min-height:0;margin:14px auto;background:#fff;padding:17mm}
-.form-title{text-align:center;font-weight:bold;text-decoration:underline;font-size:11.5pt;margin:0 0 1px;line-height:1.05}
-.form-subtitle{text-align:center;font-size:10.5pt;margin:0 0 2px;line-height:1.05}
-.annexure{text-align:center;font-weight:bold;margin:0;line-height:1.05;font-size:10.5pt}
-.note{text-align:center;font-style:italic;margin:0 0 2px;font-size:10.5pt}
+.form-title{text-align:center;font-weight:bold;text-decoration:underline;font-size:11pt;margin:0 0 1px;line-height:1.5}
+.form-subtitle{text-align:center;font-size:10pt;margin:0 0 2px;line-height:1.5}
+.annexure{text-align:center;font-weight:bold;margin:0;line-height:1.5;font-size:10pt}
+.note{text-align:center;font-style:italic;margin:0 0 2px;font-size:10pt}
 .center{text-align:center}.right{text-align:right}.bold{font-weight:bold}.underline{text-decoration:underline}
 .value-bold{font-weight:bold}
 .cc-label{font-weight:normal}
+:root,body,.page{--letter-lead-col:0.6in}
 .to-block{margin:0 0 1px}
-.to-block .to-label{margin:0;padding:0;line-height:1.05}
-.to-block .to-content{margin-left:0.4in}
-.to-block .to-content p{margin:0;padding:0;line-height:1.05;font-weight:bold}
-p{margin:0;line-height:1.06}
-.body-indent{text-indent:0.5in}
-.meta-table{border-collapse:collapse;width:100%;margin:0 0 1px}
-.meta-table td{padding:0;vertical-align:top;line-height:1.05;font-size:10.5pt;word-break:break-word;overflow-wrap:anywhere}
-.meta-table .lbl{width:1%;white-space:nowrap;padding-right:6px;font-weight:normal;font-size:10.5pt}
+.to-block .to-label{margin:0;padding:0;line-height:1.5;text-align:left}
+.to-block .to-content{margin-left:var(--letter-lead-col)}
+.to-block .to-content p{margin:0;padding:0;line-height:1.5;font-weight:bold;text-align:left}
+p{margin:0;line-height:1.5;text-align:justify;text-justify:inter-word;text-align-last:left;hyphens:none}
+.body-indent{text-indent:0.5in;text-align:justify;text-justify:inter-word;text-align-last:left;hyphens:none;line-height:1.5}
+.meta-table,.label-value-table{border-collapse:collapse;width:100%;table-layout:auto;margin:0 0 1px}
+.subject-reference-table{border-collapse:collapse;width:100%;table-layout:fixed;margin:0 0 1px}
+.meta-table td,.subject-reference-table td,.label-value-table td{padding:0.15em 0;vertical-align:top;line-height:1.5;font-size:10pt}
+.meta-table .lbl,.label-value-table .field-label{width:1%;white-space:nowrap;padding-right:6px;font-weight:normal;font-size:10pt;text-align:right}
+.keys-left .field-label{text-align:left}
+.subject-reference-table .sr-label{width:var(--letter-lead-col);min-width:var(--letter-lead-col);max-width:var(--letter-lead-col);white-space:nowrap;padding-right:0;font-weight:normal;font-size:10pt;text-align:left;box-sizing:border-box}
+.meta-table .meta-colon,.label-value-table .field-colon{width:10px;text-align:center;font-weight:normal;white-space:nowrap;padding:0.15em 4px}
+.meta-table td:last-child,.subject-reference-table .sr-value,.label-value-table .field-value{text-align:left;word-break:break-word;overflow-wrap:anywhere}
 /* No break-inside/before:avoid — Paged.js drops annexure body under letterhead margins. */
 .closing{margin-top:0}
-.closing>p{margin:0;line-height:1.05}
+.closing>p{margin:0;line-height:1.5;text-align:left}
 .sig{margin-top:0}
-.sig>p{margin:0;line-height:1.05}
-.sig .signer-role{margin:0;font-weight:bold;line-height:1.05}
-.sig .architect-block .meta-line,.sig .consultant-block .meta-line{margin:0;line-height:1.05}
+.sig>p{margin:0;line-height:1.5;text-align:left}
+.sig .signer-role{margin:0;font-weight:bold;line-height:1.5;text-align:left}
+.sig .architect-block .meta-line,.sig .consultant-block .meta-line{margin:0;line-height:1.5;text-align:left}
 .sig .meta-label{font-weight:normal}
 .cc{margin-top:0}
-.cc p{margin:0;line-height:1.05}
+.cc p{margin:0;line-height:1.5;text-align:left}
 .dsc-stamp-slot{width:180px;height:60px;margin:2px 0}
 .dsc-stamp-slot--owner,.dsc-stamp-slot--consultant{margin-top:2px;margin-bottom:2px}
-.stamp-note{text-align:center;font-weight:bold;margin:0 0 4px;text-transform:uppercase;font-size:10.5pt}
-.field-row{margin:0;line-height:1.15}
+.stamp-note{text-align:center;font-weight:bold;margin:0 0 4px;text-transform:uppercase;font-size:10pt}
+.field-row{margin:0;line-height:1.5}
 .field-row .lbl{font-weight:normal}
-.addr-cont{margin:0 0 0 1.6in;line-height:1.15}
+/* Prefer .label-value-table for aligned values; keep .addr-cont unused. */
+.addr-cont{margin:0;line-height:1.5;padding:0}
 .person-photo-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:2px 0}
 .person-photo-row .person-fields{flex:1;min-width:0}
 .photo-box{width:28mm;height:35mm;border:1px solid #111;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:9pt;color:#666}
@@ -131,7 +138,9 @@ function divisionLine() {
   return vb("{{VILLAGE_DIVISION}}");
 }
 
-function wrap(title, body) {
+function wrap(title, body, opts = {}) {
+  const keysLeft = Boolean(opts.keysLeft);
+  const pageClass = keysLeft ? "page keys-left" : "page";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -143,7 +152,7 @@ ${CSS}
 </style>
 </head>
 <body>
-<main class="page">
+<main class="${pageClass}">
 ${body}
 </main>
 </body>
@@ -244,34 +253,38 @@ ${dscSlot("owner")}
     "Personal Identification Information",
     `
 <div class="form-title">PERSONAL IDENTIFICATION INFORMATION</div>
-<p class="field-row"><span class="lbl">Name of Project:</span> ${vb("{{PROJECT_TITLE}}")}</p>
-<p class="field-row"><span class="lbl">Name of Entity:</span> ${vb("{{OWNER_FIRM}}")}</p>
-<p class="field-row"><span class="lbl">Address of Project:</span> ${vb("{{PLOT_CS_CTS_NO}}")} of ${vb("{{VILLAGE_DIVISION}}")}, ${vb("{{PROPERTY_ADDRESS}}")}, ${vb("{{WARD}}")} Ward.</p>
-<p class="field-row"><span class="lbl">Permanent Account No.:</span> ${vb("{{ENTITY_PAN}}")}</p>
+<table class="label-value-table">
+<tr><td class="field-label">Name of Project</td><td class="field-colon">:</td><td class="field-value">${vb("{{PROJECT_TITLE}}")}</td></tr>
+<tr><td class="field-label">Name of Entity</td><td class="field-colon">:</td><td class="field-value">${vb("{{OWNER_FIRM}}")}</td></tr>
+<tr><td class="field-label">Address of Project</td><td class="field-colon">:</td><td class="field-value">${vb("{{PLOT_CS_CTS_NO}}")} of ${vb("{{VILLAGE_DIVISION}}")}, ${vb("{{PROPERTY_ADDRESS}}")}, ${vb("{{WARD}}")} Ward.</td></tr>
+<tr><td class="field-label">Permanent Account No.</td><td class="field-colon">:</td><td class="field-value">${vb("{{ENTITY_PAN}}")}</td></tr>
+</table>
 <div class="person-photo-row">
 <div class="person-fields">
-<p class="field-row"><span class="lbl">Name of Person:</span> ${vb("{{SALUTATION}}")} ${vb("{{APPLICANT_NAME}}")}</p>
+<table class="label-value-table">
+<tr><td class="field-label">Name of Person</td><td class="field-colon">:</td><td class="field-value">${vb("{{SALUTATION}}")} ${vb("{{APPLICANT_NAME}}")}</td></tr>
+</table>
 </div>
 <div class="photo-box" aria-label="Photo">Photo</div>
 </div>
-<p class="field-row"><span class="lbl">Residential Address:</span> ${vb("{{OWNER_ADDRESS_LINE_1}}")}</p>
-<p class="addr-cont">${vb("{{OWNER_ADDRESS_LINE_2}}")}</p>
-<p class="addr-cont">${vb("{{OWNER_ADDRESS_LINE_3}}")}</p>
-<p class="field-row"><span class="lbl">Office Address:</span> ${vb("{{OWNER_FIRM}}")},</p>
-<p class="addr-cont">${vb("{{COMMUNICATION_ADDRESS}}")}</p>
-<p class="field-row"><span class="lbl">Mobile no.:</span> ${vb("{{MOBILE}}")}</p>
-<p class="field-row"><span class="lbl">Email ID:</span> ${vb("{{EMAIL_ID}}")}</p>
-<p class="field-row"><span class="lbl">Permanent Account No.:</span> ${vb("{{PAN}}")}</p>
-<p class="field-row"><span class="lbl">AADHAR:</span> ${vb("{{AADHAR}}")}</p>
-<p class="field-row"><span class="lbl">Date of Birth:</span> ${vb("{{DATE_OF_BIRTH}}")}</p>
-<p class="field-row"><span class="lbl">Occupation:</span> ${vb("{{OCCUPATION}}")}</p>
-<p class="field-row"><span class="lbl">Name, Seal and Sign:</span></p>
+<table class="label-value-table">
+<tr><td class="field-label">Residential Address</td><td class="field-colon">:</td><td class="field-value">${vb("{{OWNER_ADDRESS_LINE_1}}")}<br>${vb("{{OWNER_ADDRESS_LINE_2}}")}<br>${vb("{{OWNER_ADDRESS_LINE_3}}")}</td></tr>
+<tr><td class="field-label">Office Address</td><td class="field-colon">:</td><td class="field-value">${vb("{{OWNER_FIRM}}")},<br>${vb("{{COMMUNICATION_ADDRESS}}")}</td></tr>
+<tr><td class="field-label">Mobile no.</td><td class="field-colon">:</td><td class="field-value">${vb("{{MOBILE}}")}</td></tr>
+<tr><td class="field-label">Email ID</td><td class="field-colon">:</td><td class="field-value">${vb("{{EMAIL_ID}}")}</td></tr>
+<tr><td class="field-label">Permanent Account No.</td><td class="field-colon">:</td><td class="field-value">${vb("{{PAN}}")}</td></tr>
+<tr><td class="field-label">AADHAR</td><td class="field-colon">:</td><td class="field-value">${vb("{{AADHAR}}")}</td></tr>
+<tr><td class="field-label">Date of Birth</td><td class="field-colon">:</td><td class="field-value">${vb("{{DATE_OF_BIRTH}}")}</td></tr>
+<tr><td class="field-label">Occupation</td><td class="field-colon">:</td><td class="field-value">${vb("{{OCCUPATION}}")}</td></tr>
+<tr><td class="field-label">Name, Seal and Sign</td><td class="field-colon">:</td><td class="field-value"></td></tr>
+</table>
 <div class="sig">
 ${dscSlot("owner")}
 <p>${vb("{{SALUTATION}}")} ${vb("{{APPLICANT_NAME}}")}</p>
 <p>${vb("{{OWNER_FIRM}}")}</p>
 </div>
-`
+`,
+    { keysLeft: true }
   ),
 };
 

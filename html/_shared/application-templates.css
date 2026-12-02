@@ -1,7 +1,19 @@
 /*
- * Shared styles for application preview letters (Architect appointment + acceptance).
+ * Shared styles for application preview letters (appointment + acceptance).
  * Injected by app/api/application-preview-html/route.ts before token replacement.
  * Edit here once; keep per-template <style> blocks for overrides only.
+ *
+ * Letter typography contract (reference: Consultant Appointment Letter.pdf):
+ * - body 10pt / line-height 1.5 (within-para baselines ~1.5× font)
+ * - block paragraphs: margin-bottom 0.5em (Subject/Project/Ref rows, Sir/Madam,
+ *   opening, closing); list items stay continuous (lh 1.5, no extra after each li)
+ * - Word-style inter-word justify: p.opening, li, .subject-text, .field-value,
+ *   .section-value (text-justify:inter-word; text-align-last:left; hyphens:none)
+ * - key/value rows: labels end on one vertical line (text-align:right + nowrap);
+ *   colon in .field-colon / .meta-colon; values start on one vertical line
+ * - shared value column: --letter-lead-col 0.6in for To address + Sub/Project/Ref
+ * - break after To: .to-label padding-bottom + optional blank first .to-content line
+ * Forms use injectPaginatedStyles global letter typography (10pt / 1.5 + same justify).
  */
 
  /* Page margins are owned by injectPaginatedStyles (Paged.js). Keep @page size
@@ -20,8 +32,8 @@
     margin: 0;
     padding: 0;
     font-family: Arial, Helvetica, sans-serif;
-    font-size: 14px;
-    line-height: 1.35;
+    font-size: 10pt;
+    line-height: 1.5;
     color: #000;
     /* Letterhead is painted on `.pagedjs_pagebox` only. Do not put a tokenized
        url() on body — empty/missing letterhead becomes url('') and blanks Paged.js. */
@@ -56,7 +68,7 @@
   .page li,
   .page td,
   .page .eeb-tab-line {
-    font-size: 14px;
+    font-size: 10pt;
   }
   
   .top-row,
@@ -72,16 +84,23 @@
   .signature-line,
   .meta-line,
   .cc-note {
-    font-size: 14px;
+    font-size: 10pt;
   }
   
   .top-row,
   .subject-table,
-  .signature-table,
-  .cc-table {
+  .signature-table {
     width: 100%;
     border-collapse: collapse;
     table-layout: fixed;
+  }
+
+  /* C.C. must use auto layout: width:1% + nowrap shrink-wraps the label.
+     Fixed layout + 1% makes "C. C. to:" overflow into the address cell. */
+  .cc-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: auto;
   }
   
   .top-row {
@@ -163,23 +182,37 @@
     font-weight: bold;
   }
   
+  /* Shared lead column: To address + Sub/Project/Ref values align (demo ~0.6in). */
+  :root,
+  body,
+  .page {
+    --letter-lead-col: 0.6in;
+  }
+
   .to-row {
     margin-bottom: 0;
+    table-layout: fixed;
+    width: 100%;
   }
   
   .to-label {
-    width: 7%;
+    width: var(--letter-lead-col);
+    min-width: var(--letter-lead-col);
+    max-width: var(--letter-lead-col);
     vertical-align: top;
-    padding-right: 4px;
+    padding-right: 0;
     padding-bottom: 16px;
+    white-space: nowrap;
+    text-align: left;
+    box-sizing: border-box;
   }
   
   .to-content {
-    width: 93%;
     vertical-align: top;
     overflow-wrap: normal;
     word-break: normal;
-    line-height: 1.35;
+    line-height: 1.5;
+    text-align: left;
   }
   
   .to-content p {
@@ -199,6 +232,11 @@
     margin: 8px 0;
   }
   
+  .subject-table {
+    table-layout: fixed;
+    width: 100%;
+  }
+
   .subject-table td {
     vertical-align: top;
     padding: 0;
@@ -212,35 +250,64 @@
     padding-top: 8px !important;
   }
   
+  /* Acceptance Sub:/Re: — same lead column as To address. */
+  .subject-table .label,
   .label {
-    width: 7%;
+    width: var(--letter-lead-col);
+    min-width: var(--letter-lead-col);
+    max-width: var(--letter-lead-col);
     font-weight: normal;
     white-space: nowrap;
-    padding-right: 6px;
+    padding-right: 0;
+    text-align: left;
+    box-sizing: border-box;
   }
   
   .subject-text {
     text-align: justify;
+    text-justify: inter-word;
+    text-align-last: left;
+    hyphens: none;
   }
   
   p {
     margin: 0;
+    line-height: 1.5;
+  }
+
+  /* Block paragraphs: 1.5 line spacing + 1em space after (matches Architect PDF). */
+  .page > p,
+  .WordSection1 > p,
+  p.opening,
+  p.closing-line,
+  .eeb-tab-line {
+    margin: 0 0 0.5em;
+    line-height: 1.5;
   }
   
   /* Appointment narrative body — first-line tab (Sub / Dear Sir / Thanking you stay flush). */
   p.opening {
     text-align: justify;
+    text-justify: inter-word;
+    text-align-last: left;
+    hyphens: none;
     text-indent: 0.5in;
   }
   
   ol {
-    margin: 0 0 0 18px;
+    margin: 0 0 0.5em 18px;
     padding: 0;
+    line-height: 1.5;
   }
   
+  /* List items: 1.5 line spacing only (PDF keeps items continuous; space after the whole ol). */
   li {
-    margin-bottom: 2px;
+    margin: 0;
+    line-height: 1.5;
     text-align: justify;
+    text-justify: inter-word;
+    text-align-last: left;
+    hyphens: none;
   }
   
   /* Appointment closing lines — same left edge as signature block. */
@@ -321,23 +388,40 @@
     margin-top: 20px;
     page-break-inside: avoid;
   }
+
+  /* C.C. to: | content — shrink-wrap label so it never overflows into the value. */
+  .cc-row {
+    display: table;
+    width: 100%;
+    table-layout: auto;
+  }
   
   .cc-label {
-    width: 8%;
+    width: 1%;
     font-weight: normal;
     vertical-align: top;
-    padding-right: 6px;
+    padding-right: 8px;
     white-space: nowrap;
+  }
+
+  .cc-table .cc-label,
+  .cc-row .cc-label {
+    display: table-cell;
   }
   
   .cc-content {
-    width: 92%;
+    width: auto;
     vertical-align: top;
+  }
+
+  .cc-table .cc-content,
+  .cc-row .cc-content {
+    display: table-cell;
   }
   
   .cc-content p {
     margin: 0;
-    line-height: 1.2;
+    line-height: 1.5;
     font-weight: bold;
   }
   
@@ -360,54 +444,93 @@
     line-height: 1.2;
   }
   
-  /* Demo-style label : value rows (appointment letters to authority). */
-  .label-value-table {
+  /* Demo-style label : value rows (appointment letters + letterheaded forms). */
+  .label-value-table,
+  .meta-table {
     width: 100%;
     border-collapse: collapse;
-    table-layout: fixed;
+    table-layout: auto;
     margin: 8px 0;
   }
   
-  .label-value-table td {
-    vertical-align: top;
-    padding: 2px 0;
-  }
-  
-  .field-label {
-    width: 90px;
+  /* Keys end on one vertical line; values start on one vertical line. */
+  .field-label,
+  .meta-table .lbl {
+    width: 1%;
     font-weight: normal;
     white-space: nowrap;
+    text-align: right;
+    padding-right: 6px;
+    vertical-align: top;
   }
   
-  .field-colon {
+  .field-colon,
+  .meta-colon {
     width: 10px;
     font-weight: normal;
+    text-align: center;
+    vertical-align: top;
+    white-space: nowrap;
+    padding: 0.15em 4px;
+  }
+
+  .meta-table td {
+    vertical-align: top;
+    line-height: 1.5;
+    padding: 0.15em 0;
+  }
+
+  .meta-table td:last-child {
+    text-align: left;
+    overflow-wrap: break-word;
   }
   
   .field-value {
     font-weight: normal;
     text-align: justify;
+    text-justify: inter-word;
+    text-align-last: left;
+    hyphens: none;
     overflow-wrap: break-word;
+    vertical-align: top;
   }
   
-  /* Subject / Project / Ref. — two columns; only .value-bold tokens are bold. */
+  /*
+   * Subject / Project / Ref — same --letter-lead-col as To, so address + values
+   * share one vertical start line. Only .value-bold tokens are bold.
+   */
   .subject-reference-table {
     width: 100%;
     border-collapse: collapse;
     table-layout: fixed;
     margin: 8px 0 10px;
   }
-  
+
   .subject-reference-table td {
     vertical-align: top;
-    padding: 2px 0;
+    padding: 0.25em 0 1em;
+    line-height: 1.5;
+  }
+
+  .subject-reference-table tr:last-child td {
+    padding-bottom: 0.5em;
+  }
+
+  .label-value-table td {
+    vertical-align: top;
+    line-height: 1.5;
+    padding: 0.15em 0;
   }
   
   .subject-reference-table .sr-label {
-    width: 72px;
-    padding-right: 6px;
+    width: var(--letter-lead-col);
+    min-width: var(--letter-lead-col);
+    max-width: var(--letter-lead-col);
+    padding-right: 0;
     font-weight: normal;
     white-space: nowrap;
+    text-align: left;
+    box-sizing: border-box;
   }
   
   .subject-reference-table .sr-value {
@@ -440,6 +563,9 @@
   
   .section-value {
     text-align: justify;
+    text-justify: inter-word;
+    text-align-last: left;
+    hyphens: none;
     overflow-wrap: break-word;
   }
   
@@ -468,7 +594,7 @@
     flex-direction: column;
     align-items: flex-end;
     text-align: right;
-    line-height: 1.35;
+    line-height: 1.5;
     width: auto;
     max-width: 100%;
   }
