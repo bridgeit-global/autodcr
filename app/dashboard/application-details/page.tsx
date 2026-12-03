@@ -5810,7 +5810,7 @@ export default function ApplicationDetailsPage() {
         >
           <div
             ref={detailsPaneScrollRef}
-            className="min-h-0 w-full min-w-0 max-h-[46vh] overflow-auto overscroll-contain lg:max-h-none lg:h-full lg:[flex:var(--details-pane-grow)_1_0%]"
+            className="min-h-0 w-full min-w-0 max-h-[46vh] overflow-y-auto overflow-x-hidden overscroll-contain lg:max-h-none lg:h-full lg:[flex:var(--details-pane-grow)_1_0%]"
           >
           {detailsFieldsLoading &&
           detailsFieldRows.length === 0 &&
@@ -5892,7 +5892,7 @@ export default function ApplicationDetailsPage() {
               {open ? (
               <div className="border-t border-slate-200 bg-white">
                 {useMirrorTableLetterFields ? (
-                <div className="min-w-0">
+                <div className="min-w-0 overflow-x-hidden">
                   <table className="w-full table-fixed border-collapse text-left">
                     <colgroup>
                       <col className={particularsTableLayout?.hasReferenceColumn ? "w-[28%]" : "w-[36%]"} />
@@ -6045,7 +6045,7 @@ export default function ApplicationDetailsPage() {
                   </table>
                 </div>
                 ) : (
-                <div className="overflow-x-auto">
+                <div className="min-w-0 overflow-x-hidden">
                   <table className="w-full table-fixed border-collapse text-left">
                     <colgroup>
                       <col className="w-[42%]" />

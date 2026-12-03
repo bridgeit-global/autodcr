@@ -76,13 +76,6 @@ function findSrAnchor(doc: Document, srNo: number): HTMLElement | null {
   return null;
 }
 
-function docLooksLikeFormGrid(doc: Document | null | undefined): boolean {
-  if (!doc) return false;
-  return Boolean(
-    doc.querySelector(".form-grid, .page-landscape, [data-sr-no], td.sr")
-  );
-}
-
 const ApplicationDocumentPreviewPane = forwardRef<
   ApplicationDocumentPreviewPaneHandle,
   ApplicationDocumentPreviewPaneProps
@@ -112,43 +105,25 @@ const ApplicationDocumentPreviewPane = forwardRef<
         const win = frame?.contentWindow;
         if (!frame || !doc || !win) return false;
 
-        const formGrid = docLooksLikeFormGrid(doc);
-        if (formGrid) {
-          // Prefer in-iframe handler (survives zoom / nested scrollers).
-          try {
-            win.postMessage({ type: "app-scroll-to-sr", srNo }, "*");
-          } catch {
-            /* ignore */
-          }
-          const target = findSrAnchor(doc, srNo);
-          if (target) {
-            try {
-              target.scrollIntoView({
-                behavior: "smooth",
-                block: "start",
-                inline: "nearest",
-              });
-            } catch {
-              const page = target.closest(".pagedjs_page") as HTMLElement | null;
-              const y = page?.offsetTop ?? target.offsetTop;
-              win.scrollTo({ top: Math.max(0, y - 12), behavior: "smooth" });
-            }
-          }
-          return true;
+        // Preview iframe is viewport-sized and scrolls internally for every HTML letter.
+        try {
+          win.postMessage({ type: "app-scroll-to-sr", srNo }, "*");
+        } catch {
+          /* ignore */
         }
-
         const target = findSrAnchor(doc, srNo);
         if (!target) return false;
-
-        const scroller = contentScrollRef.current;
-        if (!scroller) {
-          target.scrollIntoView({ behavior: "smooth", block: "start" });
-          return true;
+        try {
+          target.scrollIntoView({
+            behavior: "smooth",
+            block: "start",
+            inline: "nearest",
+          });
+        } catch {
+          const page = target.closest(".pagedjs_page") as HTMLElement | null;
+          const y = page?.offsetTop ?? target.offsetTop;
+          win.scrollTo({ top: Math.max(0, y - 12), behavior: "smooth" });
         }
-        const targetRect = target.getBoundingClientRect();
-        const scrollerRect = scroller.getBoundingClientRect();
-        const nextTop = scroller.scrollTop + (targetRect.top - scrollerRect.top) - 20;
-        scroller.scrollTo({ top: Math.max(0, nextTop), behavior: "smooth" });
         return true;
       };
 
@@ -175,7 +150,6 @@ const ApplicationDocumentPreviewPane = forwardRef<
       if (!doc?.documentElement) return;
       stampFormGridSrAnchors(doc);
 
-      const formGrid = docLooksLikeFormGrid(doc);
       const pages = doc.querySelector(".pagedjs_pages") as HTMLElement | null;
       const page = doc.querySelector(".pagedjs_page") as HTMLElement | null;
 
@@ -193,42 +167,19 @@ const ApplicationDocumentPreviewPane = forwardRef<
         }
       }
 
-      // Multi-page particulars forms: keep iframe viewport-sized and scroll inside
-      // so Sr accordion → scrollIntoView keeps working after fit-zoom.
-      if (formGrid) {
-        frame.style.height = "100%";
-        frame.style.minHeight = "32rem";
-        // Preview CSS uses overflow-x:hidden !important — override so the iframe can scroll.
-        doc.documentElement.style.setProperty("overflow", "auto", "important");
-        doc.documentElement.style.setProperty("height", "auto", "important");
-        if (doc.body) {
-          doc.body.style.setProperty("overflow", "auto", "important");
-          doc.body.style.setProperty("height", "auto", "important");
-        }
-        if (pages && observer) {
-          try {
-            observer.observe(pages);
-          } catch {
-            /* already observing */
-          }
-        }
-        return;
+      // All HTML previews: viewport-sized iframe + scroll inside the document.
+      // Expanding the iframe to full content height with an overflow-hidden parent
+      // left letters (prerequisites, fee letters, etc.) unable to scroll.
+      frame.style.height = "100%";
+      frame.style.minHeight = "32rem";
+      doc.documentElement.style.setProperty("overflow-x", "hidden", "important");
+      doc.documentElement.style.setProperty("overflow-y", "auto", "important");
+      doc.documentElement.style.setProperty("height", "auto", "important");
+      if (doc.body) {
+        doc.body.style.setProperty("overflow-x", "hidden", "important");
+        doc.body.style.setProperty("overflow-y", "auto", "important");
+        doc.body.style.setProperty("height", "auto", "important");
       }
-      // Collapse first so the previous letter's tall frame cannot inflate scrollHeight.
-      frame.style.height = "0px";
-      // CSS zoom shrinks scrollHeight, which clipped the letterhead footer under the
-      // iframe. Prefer the pages layout box so gold-bar/address always fit.
-      const pagesLayoutH = pages
-        ? Math.ceil(pages.offsetTop + pages.offsetHeight + 8)
-        : 0;
-      const pagesRectH = pages ? Math.ceil(pages.getBoundingClientRect().height + 8) : 0;
-      const height = Math.max(
-        pagesLayoutH,
-        pagesRectH,
-        doc.documentElement.scrollHeight,
-        doc.body?.scrollHeight ?? 0
-      );
-      if (height > 0) frame.style.height = `${height}px`;
       if (pages && observer) {
         try {
           observer.observe(pages);
