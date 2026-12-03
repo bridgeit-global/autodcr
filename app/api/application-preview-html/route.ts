@@ -37,6 +37,126 @@ const supabaseUrl =
   process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || "";
 const supabaseAnonKey =
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || "";
+const supabaseServiceRoleKey =
+  process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "";
+
+/**
+ * Ensure {{HEIGHT_OF_BUILDING}} / {{BUILDING_HEIGHT}} are filled from
+ * `projects.building_details.height` when the client omitted them.
+ */
+async function fillBuildingHeightFieldsFromProject(
+  fields: Record<string, string | undefined>,
+  projectId: string | undefined
+): Promise<Record<string, string | undefined>> {
+  const existing = (
+    fields["{{HEIGHT_OF_BUILDING}}"] ||
+    fields["{{BUILDING_HEIGHT}}"] ||
+    fields.height_of_building ||
+    fields.building_height ||
+    ""
+  ).trim();
+  if (existing || !projectId?.trim() || !supabaseUrl || !supabaseServiceRoleKey) {
+    return fields;
+  }
+  try {
+    const admin = createClient(supabaseUrl, supabaseServiceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data } = await admin
+      .from("projects")
+      .select("building_details")
+      .eq("id", projectId.trim())
+      .maybeSingle();
+    const bd =
+      data?.building_details && typeof data.building_details === "object"
+        ? (data.building_details as Record<string, unknown>)
+        : null;
+    const height = String(bd?.height ?? "").trim();
+    if (!height) return fields;
+    return {
+      ...fields,
+      "{{HEIGHT_OF_BUILDING}}": height,
+      "{{BUILDING_HEIGHT}}": height,
+      height_of_building: height,
+      building_height: height,
+    };
+  } catch (err) {
+    console.warn("[application-preview-html] building height fill failed:", err);
+    return fields;
+  }
+}
+
+function pickArchitectFromApplicantsJson(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object") return null;
+  const list = Array.isArray((raw as { applicants?: unknown }).applicants)
+    ? ((raw as { applicants: unknown[] }).applicants as Record<string, unknown>[])
+    : [];
+  const match = list.find((row) => {
+    const t = String(row.applicantType ?? row.applicant_type ?? "").toLowerCase();
+    return t.includes("architect") || t.includes("licensed surveyor");
+  });
+  return match || null;
+}
+
+/** Fill {{FIRE_ARCH_EMAIL}} / {{FIRE_ARCH_TEL_NO}} from Architect roster + auth metadata. */
+async function fillArchitectContactFieldsFromProject(
+  fields: Record<string, string | undefined>,
+  projectId: string | undefined
+): Promise<Record<string, string | undefined>> {
+  const needEmail = !(fields["{{FIRE_ARCH_EMAIL}}"] || fields.fire_arch_email || "").trim();
+  const needTel = !(fields["{{FIRE_ARCH_TEL_NO}}"] || fields.fire_arch_tel_no || "").trim();
+  if ((!needEmail && !needTel) || !projectId?.trim() || !supabaseUrl || !supabaseServiceRoleKey) {
+    return fields;
+  }
+  try {
+    const admin = createClient(supabaseUrl, supabaseServiceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data: project } = await admin
+      .from("projects")
+      .select("applicant_details,architect_user_id")
+      .eq("id", projectId.trim())
+      .maybeSingle();
+    const arch = pickArchitectFromApplicantsJson(project?.applicant_details);
+    let email = String(arch?.email ?? arch?.Email ?? "").trim();
+    let tel = String(
+      arch?.alternate_phone ??
+        arch?.alternatePhone ??
+        arch?.mobile ??
+        arch?.phone ??
+        arch?.telephone ??
+        ""
+    ).trim();
+    const userId = String(
+      arch?.user_id ?? arch?.userId ?? project?.architect_user_id ?? ""
+    ).trim();
+    if (userId && ((needEmail && !email) || (needTel && !tel))) {
+      const { data: userData } = await admin.auth.admin.getUserById(userId);
+      const meta = (userData.user?.user_metadata || {}) as Record<string, unknown>;
+      if (!email) {
+        email = String(meta.email ?? userData.user?.email ?? "").trim();
+      }
+      if (!tel) {
+        tel = String(
+          meta.alternate_phone ?? meta.mobile ?? meta.phone ?? ""
+        ).trim();
+      }
+    }
+    const next = { ...fields };
+    if (needEmail && email) {
+      next["{{FIRE_ARCH_EMAIL}}"] = email;
+      next.fire_arch_email = email;
+    }
+    if (needTel && tel) {
+      next["{{FIRE_ARCH_TEL_NO}}"] = tel;
+      next.fire_arch_tel_no = tel;
+    }
+    return next;
+  } catch (err) {
+    console.warn("[application-preview-html] architect contact fill failed:", err);
+    return fields;
+  }
+}
 
 const TEMPLATE_BUCKET =
   process.env.SUPABASE_APPLICATION_TEMPLATE_BUCKET?.trim() ||
@@ -287,6 +407,8 @@ function replaceTemplateTokens(
   out = out.replace(/url\(\s*(['"]?)\s*\1\s*\)/gi, "none");
   // Keep unreplaced {{TOKEN}} visible (e.g. {{SITE_ADDRESS}}, {{REF_1}}) so missing
   // catalog values are obvious in preview. {{SAVED_PDF_QR}} is handled later.
+  // Optional remarks slots stay blank when unset (Word sheet leaves Remarks empty).
+  out = out.replace(/\{\{[A-Z0-9_]+_REMARKS\}\}/g, "");
   // C.C. / prose: collapse "Owner/Developer" to the roster label when resolved.
   const ownerOrDeveloper =
     fields["{{OWNER_OR_DEVELOPER}}"]?.trim() ||
@@ -803,6 +925,17 @@ export async function POST(request: NextRequest) {
         templateType: body.templateType,
       });
     }
+    // Building Details → height often missing from client fields (RLS / stale projectData).
+    // Fill from projects.building_details with service role before token substitution.
+    fieldsForTemplate = await fillBuildingHeightFieldsFromProject(
+      fieldsForTemplate,
+      body.projectId
+    );
+    // Fire CFO form — Architect email / tel from roster + auth metadata.
+    fieldsForTemplate = await fillArchitectContactFieldsFromProject(
+      fieldsForTemplate,
+      body.projectId
+    );
     if (!showLetterhead) {
       fieldsForTemplate = omitLetterheadTemplateFields(fieldsForTemplate);
     }

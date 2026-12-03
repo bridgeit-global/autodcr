@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  type RefObject,
+} from "react";
 import dynamic from "next/dynamic";
 import { useHtmlPreviewFrame } from "@/app/components/useHtmlPreviewFrame";
 
@@ -10,6 +16,11 @@ const ApplicationStoredPdfViewer = dynamic(() => import("./ApplicationStoredPdfV
 
 const IMAGE_URL_PATTERN = /\.(png|jpe?g|webp|gif|bmp)(\?|#|$)/i;
 
+export type ApplicationDocumentPreviewPaneHandle = {
+  /** Scroll the preview so the given Sr No row is visible. */
+  scrollToSrNo: (srNo: number) => boolean;
+};
+
 type ApplicationDocumentPreviewPaneProps = {
   title?: string;
   htmlContent?: string | null;
@@ -17,19 +28,140 @@ type ApplicationDocumentPreviewPaneProps = {
   isLoading?: boolean;
   loadError?: string | null;
   notice?: string | null;
+  scrollParentRef?: RefObject<HTMLElement | null>;
 };
 
-export default function ApplicationDocumentPreviewPane({
-  title,
-  htmlContent,
-  fileUrl,
-  isLoading = false,
-  loadError = null,
-  notice = null,
-}: ApplicationDocumentPreviewPaneProps) {
+function parseSrText(raw: string | null | undefined): number | null {
+  const n = Number.parseInt(String(raw || "").replace(/\s+/g, ""), 10);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function stampFormGridSrAnchors(doc: Document) {
+  doc.querySelectorAll("td.sr").forEach((node) => {
+    const td = node as HTMLElement;
+    const n = parseSrText(td.getAttribute("data-sr-no") || td.textContent);
+    if (n != null) td.setAttribute("data-sr-no", String(n));
+  });
+}
+
+function isUsableAnchor(el: HTMLElement): boolean {
+  const rect = el.getBoundingClientRect();
+  if (rect.width < 1 && rect.height < 1) return false;
+  // Prefer anchors that live on a rendered paged.js sheet.
+  if (el.closest?.(".pagedjs_page")) return true;
+  // Before paged.js finishes, allow plain form-grid cells.
+  return Boolean(el.closest?.(".form-grid, .page, body"));
+}
+
+function findSrAnchor(doc: Document, srNo: number): HTMLElement | null {
+  stampFormGridSrAnchors(doc);
+  const scopes: ParentNode[] = [];
+  const pages = doc.querySelector(".pagedjs_pages");
+  if (pages) scopes.push(pages);
+  scopes.push(doc);
+
+  for (const scope of scopes) {
+    const matches = Array.from(
+      scope.querySelectorAll(`[data-sr-no="${srNo}"]`)
+    ).filter((n): n is HTMLElement => n instanceof HTMLElement && isUsableAnchor(n));
+    if (matches.length) return matches[matches.length - 1] ?? null;
+
+    for (const node of Array.from(scope.querySelectorAll("td.sr"))) {
+      if (!(node instanceof HTMLElement)) continue;
+      if (parseSrText(node.textContent) !== srNo) continue;
+      if (!isUsableAnchor(node)) continue;
+      return node;
+    }
+  }
+  return null;
+}
+
+function docLooksLikeFormGrid(doc: Document | null | undefined): boolean {
+  if (!doc) return false;
+  return Boolean(
+    doc.querySelector(".form-grid, .page-landscape, [data-sr-no], td.sr")
+  );
+}
+
+const ApplicationDocumentPreviewPane = forwardRef<
+  ApplicationDocumentPreviewPaneHandle,
+  ApplicationDocumentPreviewPaneProps
+>(function ApplicationDocumentPreviewPane(
+  {
+    title,
+    htmlContent,
+    fileUrl,
+    isLoading = false,
+    loadError = null,
+    notice = null,
+  },
+  ref
+) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const contentScrollRef = useRef<HTMLDivElement | null>(null);
   const showHtml = Boolean(htmlContent) && !fileUrl;
   useHtmlPreviewFrame(iframeRef, htmlContent, showHtml);
+
+  useImperativeHandle(ref, () => ({
+    scrollToSrNo(srNo: number) {
+      if (!Number.isFinite(srNo) || srNo <= 0) return false;
+
+      const run = (): boolean => {
+        const frame = iframeRef.current;
+        const doc = frame?.contentDocument;
+        const win = frame?.contentWindow;
+        if (!frame || !doc || !win) return false;
+
+        const formGrid = docLooksLikeFormGrid(doc);
+        if (formGrid) {
+          // Prefer in-iframe handler (survives zoom / nested scrollers).
+          try {
+            win.postMessage({ type: "app-scroll-to-sr", srNo }, "*");
+          } catch {
+            /* ignore */
+          }
+          const target = findSrAnchor(doc, srNo);
+          if (target) {
+            try {
+              target.scrollIntoView({
+                behavior: "smooth",
+                block: "start",
+                inline: "nearest",
+              });
+            } catch {
+              const page = target.closest(".pagedjs_page") as HTMLElement | null;
+              const y = page?.offsetTop ?? target.offsetTop;
+              win.scrollTo({ top: Math.max(0, y - 12), behavior: "smooth" });
+            }
+          }
+          return true;
+        }
+
+        const target = findSrAnchor(doc, srNo);
+        if (!target) return false;
+
+        const scroller = contentScrollRef.current;
+        if (!scroller) {
+          target.scrollIntoView({ behavior: "smooth", block: "start" });
+          return true;
+        }
+        const targetRect = target.getBoundingClientRect();
+        const scrollerRect = scroller.getBoundingClientRect();
+        const nextTop = scroller.scrollTop + (targetRect.top - scrollerRect.top) - 20;
+        scroller.scrollTo({ top: Math.max(0, nextTop), behavior: "smooth" });
+        return true;
+      };
+
+      if (run()) return true;
+      window.setTimeout(() => {
+        run();
+      }, 150);
+      window.setTimeout(() => {
+        run();
+      }, 400);
+      return false;
+    },
+  }));
 
   useEffect(() => {
     if (!showHtml) return;
@@ -41,10 +173,15 @@ export default function ApplicationDocumentPreviewPane({
     const syncHeight = () => {
       const doc = frame.contentDocument;
       if (!doc?.documentElement) return;
+      stampFormGridSrAnchors(doc);
+
+      const formGrid = docLooksLikeFormGrid(doc);
       const pages = doc.querySelector(".pagedjs_pages") as HTMLElement | null;
       const page = doc.querySelector(".pagedjs_page") as HTMLElement | null;
+
+      // Fit sheet width into the pane (landscape CFO is ~297mm — without this it looks huge).
       if (pages && page) {
-        const available = frame.clientWidth;
+        const available = Math.max(0, frame.clientWidth - 24);
         // offsetWidth stays the unscaled sheet width, so don't divide by the current zoom.
         const natural = page.offsetWidth;
         const next =
@@ -54,6 +191,28 @@ export default function ApplicationDocumentPreviewPane({
         if (applied !== nextZoom && Math.abs(Number(applied || "1") - next) > 0.01) {
           pages.style.zoom = nextZoom;
         }
+      }
+
+      // Multi-page particulars forms: keep iframe viewport-sized and scroll inside
+      // so Sr accordion → scrollIntoView keeps working after fit-zoom.
+      if (formGrid) {
+        frame.style.height = "100%";
+        frame.style.minHeight = "32rem";
+        // Preview CSS uses overflow-x:hidden !important — override so the iframe can scroll.
+        doc.documentElement.style.setProperty("overflow", "auto", "important");
+        doc.documentElement.style.setProperty("height", "auto", "important");
+        if (doc.body) {
+          doc.body.style.setProperty("overflow", "auto", "important");
+          doc.body.style.setProperty("height", "auto", "important");
+        }
+        if (pages && observer) {
+          try {
+            observer.observe(pages);
+          } catch {
+            /* already observing */
+          }
+        }
+        return;
       }
       // Collapse first so the previous letter's tall frame cannot inflate scrollHeight.
       frame.style.height = "0px";
@@ -111,12 +270,15 @@ export default function ApplicationDocumentPreviewPane({
   const isImagePreview = Boolean(fileUrl) && IMAGE_URL_PATTERN.test(fileUrl ?? "");
 
   return (
-    <div className="flex flex-col rounded-xl border border-gray-200 bg-gray-50">
+    <div className="flex h-full min-h-0 min-w-0 flex-col rounded-xl border border-gray-200 bg-gray-50">
       <div className="shrink-0 border-b border-gray-200 bg-white px-4 py-2.5">
         <h3 className="text-sm font-semibold text-gray-900">Document preview</h3>
         {title ? <p className="mt-0.5 truncate text-xs text-gray-500">{title}</p> : null}
       </div>
-      <div className="relative">
+      <div
+        ref={contentScrollRef}
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
         {isLoading && !hasContent ? (
           <div className="flex h-full min-h-48 items-center justify-center text-sm text-gray-500">
             Loading preview…
@@ -134,7 +296,7 @@ export default function ApplicationDocumentPreviewPane({
             ref={iframeRef}
             title={title || "Document preview"}
             src="about:blank"
-            className="block min-h-[32rem] w-full border-0 bg-white"
+            className="block h-full min-h-[32rem] w-full min-w-0 flex-1 border-0 bg-white"
           />
         ) : fileUrl && isImagePreview ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -163,4 +325,6 @@ export default function ApplicationDocumentPreviewPane({
       </div>
     </div>
   );
-}
+});
+
+export default ApplicationDocumentPreviewPane;

@@ -9,7 +9,9 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import ApplicationDocumentPreviewPane from "@/app/components/ApplicationDocumentPreviewPane";
+import ApplicationDocumentPreviewPane, {
+  type ApplicationDocumentPreviewPaneHandle,
+} from "@/app/components/ApplicationDocumentPreviewPane";
 import DocumentPreviewModal from "@/app/components/DocumentPreviewModal";
 import DscExpiryModal from "@/app/components/DscExpiryModal";
 import DscPanVerifyModal from "@/app/components/DscPanVerifyModal";
@@ -114,7 +116,14 @@ import {
   catalogDocumentOptionLabel,
   catalogPlaceholderFieldMap,
   buildCatalogLetterFieldRows,
+  buildCatalogMirrorFieldRows,
+  catalogDocumentUsesMirrorTableLetterFields,
   groupCatalogLetterFieldRows,
+  groupCatalogMirrorTableFieldRows,
+  parseCatalogParticularsTableLayout,
+  particularsLabelForLetterFieldRow,
+  referenceLabelForLetterFieldRow,
+  type CatalogParticularsTableLayout,
   fetchApplicationCatalogTypeByTitle,
   fetchCatalogSigningByTitle,
   fetchCatalogTemplateHtmlForFields,
@@ -161,6 +170,13 @@ type PreviewProjectData = {
     proposedCtsNumber?: string[] | string;
     villageName?: string;
     roadName?: string;
+    grossPlotArea?: string | number;
+  } | null;
+  building_details?: {
+    height?: string | number;
+    buildingType?: string;
+    fsiBuiltUpArea?: string | number;
+    grossConstructionArea?: string | number;
   } | null;
   applicant_details?: {
     applicants?: Array<{
@@ -894,16 +910,37 @@ async function buildApplicationPreviewContext(
     templateType
   );
 
-  const [applicantDetailsFromTable, buildingProposalOfficesByKey, fireConsultantOfficesByKey] =
+  const [applicantDetailsFromTable, buildingProposalOfficesByKey, fireConsultantOfficesByKey, buildingDetailsRow] =
     await Promise.all([
       projectId ? fetchApplicantDetailsFromTable(supabase, projectId) : null,
-      // Always load BP offices — Document Checklist / department forms need
-      // {{BP_ADDRESS_LINE_*}} even when consultant profile enrichment is skipped.
+      // Always load BP + Fire Brigade offices — Document Checklist / department forms need
+      // {{BP_ADDRESS_LINE_*}} and Fire NOC letters need {{FIRE_*}} even when consultant
+      // profile enrichment is skipped.
       fetchBuildingProposalOffices(supabase),
-      includeConsultantProfiles ? fetchFireConsultantOffices(supabase) : Promise.resolve(null),
+      fetchFireConsultantOffices(supabase),
+      // Always load building_details — preview RPC / stale projectData often omit height.
+      projectId
+        ? supabase
+            .from("projects")
+            .select("building_details")
+            .eq("id", projectId)
+            .maybeSingle()
+            .then((res: { data: { building_details?: Record<string, unknown> | null } | null }) =>
+              res.data?.building_details ?? null
+            )
+        : Promise.resolve(null),
     ]);
-  const effectiveProjectData =
+  const mergedApplicants =
     mergeApplicantDetailsPreferTable(projectData, applicantDetailsFromTable) ?? projectData;
+  const effectiveProjectData = mergedApplicants
+    ? {
+        ...mergedApplicants,
+        building_details:
+          (buildingDetailsRow as PreviewProjectData["building_details"]) ??
+          mergedApplicants.building_details ??
+          null,
+      }
+    : mergedApplicants;
 
   let coaRegNo =
     pickCoaRegNoFromMeta(userMetadata) ||
@@ -2280,13 +2317,23 @@ export default function ApplicationDetailsPage() {
   const [previewReadyForSave, setPreviewReadyForSave] = useState(false);
   const [pdfSavedForCurrentPreview, setPdfSavedForCurrentPreview] = useState(false);
   const [detailsFieldRows, setDetailsFieldRows] = useState<CatalogLetterFieldRow[]>([]);
+  const [particularsTableLayout, setParticularsTableLayout] =
+    useState<CatalogParticularsTableLayout | null>(null);
+  const useMirrorTableLetterFields = useMemo(
+    () => catalogDocumentUsesMirrorTableLetterFields(particularsTableLayout),
+    [particularsTableLayout]
+  );
   const detailsFieldSections = useMemo(
-    () => groupCatalogLetterFieldRows(detailsFieldRows),
-    [detailsFieldRows]
+    () =>
+      useMirrorTableLetterFields && particularsTableLayout
+        ? groupCatalogMirrorTableFieldRows(detailsFieldRows, particularsTableLayout)
+        : groupCatalogLetterFieldRows(detailsFieldRows),
+    [detailsFieldRows, useMirrorTableLetterFields, particularsTableLayout]
   );
   const [openFieldSections, setOpenFieldSections] = useState<Record<string, boolean>>({});
   useEffect(() => {
     setOpenFieldSections({});
+    setParticularsTableLayout(null);
   }, [selectedCatalogDocumentId]);
   const [detailsFieldsFallbackRows, setDetailsFieldsFallbackRows] = useState<PdfDetailsFieldRow[]>(
     []
@@ -2483,7 +2530,7 @@ export default function ApplicationDetailsPage() {
     if (!isReadOnlyMode || !projectId) return;
     const loadProject = async () => {
       const coreSelect =
-        "title,project_info,save_plot_details,applicant_details,user_id,architect_user_id,application_urls";
+        "title,project_info,save_plot_details,building_details,applicant_details,user_id,architect_user_id,application_urls";
 
       const { data: directData, error: directError } = await supabase
         .from("projects")
@@ -2713,18 +2760,30 @@ export default function ApplicationDetailsPage() {
 
   /** Returns the cached project row, loading it (direct select, then RPC) when missing. */
   const ensureProjectDataForPreview = async (): Promise<PreviewProjectData | null> => {
-    if (projectData) return withCatalogSavePlot(projectData);
     if (!projectId) return null;
 
+    const needsBuildingDetails =
+      !projectData?.building_details ||
+      !String(
+        (projectData.building_details as { height?: unknown } | null | undefined)?.height ?? ""
+      ).trim();
+
+    if (projectData && !needsBuildingDetails) {
+      return withCatalogSavePlot(projectData);
+    }
+
     const coreSelect =
-      "title,project_info,save_plot_details,applicant_details,user_id,architect_user_id,application_urls";
+      "title,project_info,save_plot_details,building_details,applicant_details,user_id,architect_user_id,application_urls";
     const { data: directData } = await supabase
       .from("projects")
       .select(coreSelect)
       .eq("id", projectId)
       .single();
     if (directData) {
-      const loaded = directData as PreviewProjectData;
+      const loaded = {
+        ...(projectData || {}),
+        ...(directData as PreviewProjectData),
+      } as PreviewProjectData;
       setProjectData(loaded);
       return withCatalogSavePlot(loaded);
     }
@@ -2733,11 +2792,29 @@ export default function ApplicationDetailsPage() {
       p_project_id: projectId,
     });
     if (rpcData && typeof rpcData === "object" && !Array.isArray(rpcData)) {
-      const loaded = rpcData as PreviewProjectData;
+      const loaded = {
+        ...(projectData || {}),
+        ...(rpcData as PreviewProjectData),
+      } as PreviewProjectData;
+      // RPC may still omit building_details — pull it directly.
+      if (
+        !loaded.building_details ||
+        !String((loaded.building_details as { height?: unknown })?.height ?? "").trim()
+      ) {
+        const { data: bdRow } = await supabase
+          .from("projects")
+          .select("building_details")
+          .eq("id", projectId)
+          .maybeSingle();
+        if (bdRow?.building_details) {
+          loaded.building_details =
+            bdRow.building_details as PreviewProjectData["building_details"];
+        }
+      }
       setProjectData(loaded);
       return withCatalogSavePlot(loaded);
     }
-    return null;
+    return projectData ? withCatalogSavePlot(projectData) : null;
   };
 
   /**
@@ -3396,6 +3473,9 @@ export default function ApplicationDetailsPage() {
         : letterVariant;
 
   const documentPaneScrollRef = useRef<HTMLDivElement | null>(null);
+  const detailsPaneScrollRef = useRef<HTMLDivElement | null>(null);
+  const previewPaneScrollRef = useRef<HTMLDivElement | null>(null);
+  const previewPaneHandleRef = useRef<ApplicationDocumentPreviewPaneHandle | null>(null);
   const [detailsPanePercent, setDetailsPanePercent] = useState(readStoredDetailsPanePercent);
   const [isResizingPanes, setIsResizingPanes] = useState(false);
 
@@ -3588,14 +3668,36 @@ export default function ApplicationDetailsPage() {
           const savePlotForCatalog = mergeSavePlotDetailsForCatalog(
             projectData.save_plot_details as Record<string, unknown> | null
           );
+          let buildingDetailsForCatalog =
+            (projectData.building_details as Record<string, unknown> | null | undefined) ?? null;
+          if (
+            !buildingDetailsForCatalog ||
+            (typeof buildingDetailsForCatalog === "object" &&
+              !String(
+                (buildingDetailsForCatalog as { height?: unknown }).height ?? ""
+              ).trim())
+          ) {
+            const { data: bdRow } = await supabase
+              .from("projects")
+              .select("building_details")
+              .eq("id", projectId)
+              .maybeSingle();
+            const fetched = (bdRow as { building_details?: Record<string, unknown> } | null)
+              ?.building_details;
+            if (fetched && typeof fetched === "object") {
+              buildingDetailsForCatalog = fetched;
+              setProjectData((prev) =>
+                prev ? { ...prev, building_details: fetched as PreviewProjectData["building_details"] } : prev
+              );
+            }
+          }
           const mapped = catalogPlaceholderFieldMap(
             docPlaceholders,
             {
               title: projectData.title,
               project_info: projectData.project_info as Record<string, unknown> | null,
               save_plot_details: savePlotForCatalog,
-              building_details: (projectData as { building_details?: Record<string, unknown> })
-                .building_details,
+              building_details: buildingDetailsForCatalog,
               applicant_details: projectData.applicant_details as
                 | { applicants?: Record<string, unknown>[] }
                 | null,
@@ -3607,6 +3709,15 @@ export default function ApplicationDetailsPage() {
                 pickLbsExpiryFromMeta(userMetadata) ||
                 pickLbsExpiryFromMeta(readLocalStoredUserMetadata()) ||
                 null,
+              // Architect viewing Fire docs — profile contact fills CFO Tel / Email when roster omits phone.
+              architect_email:
+                pickConsultantEmailFromMeta(userMetadata) ||
+                pickConsultantEmailFromMeta(readLocalStoredUserMetadata()) ||
+                null,
+              architect_mobile:
+                pickConsultantMobileFromMeta(userMetadata) ||
+                pickConsultantMobileFromMeta(readLocalStoredUserMetadata()) ||
+                null,
               application_created_at: applicationCreatedAt,
             },
             catalogType.applicant_type
@@ -3615,6 +3726,7 @@ export default function ApplicationDetailsPage() {
           setDetailsFieldsDocumentLabel(
             variantDoc ? catalogDocumentOptionLabel(variantDoc) : null
           );
+          setParticularsTableLayout(parseCatalogParticularsTableLayout(templateHtml));
           setDetailsFieldRows(
             buildCatalogLetterFieldRows(
               docPlaceholders,
@@ -3644,6 +3756,7 @@ export default function ApplicationDetailsPage() {
         });
         if (cancelled) return;
         setDetailsFieldsDocumentLabel(null);
+        setParticularsTableLayout(null);
         setDetailsFieldRows([]);
         setDetailsFieldsFallbackRows(
           buildDetailsFieldRowsForUi(ctx.fieldMapping, ctx.templateType, ctx.previewSource)
@@ -3654,6 +3767,7 @@ export default function ApplicationDetailsPage() {
             err instanceof Error ? err.message : "Failed to resolve application fields.";
           setDetailsFieldsError(message);
           setDetailsFieldsDocumentLabel(null);
+          setParticularsTableLayout(null);
           setDetailsFieldRows([]);
           setDetailsFieldsFallbackRows([]);
         }
@@ -3769,18 +3883,23 @@ export default function ApplicationDetailsPage() {
     });
   };
 
-  const handleLetterFieldChange = (row: CatalogLetterFieldRow, nextValue: string) => {
-    setLetterFieldOverrides((prev) => {
-      const next = { ...prev, [row.token]: nextValue };
-      if (row.legacyToken) next[row.legacyToken] = nextValue;
-      letterFieldOverridesRef.current = next;
-      return next;
-    });
+  const commitLetterFieldOverrides = (
+    patch: Record<string, string>,
+    rowUpdates?: Array<{ id: string; value: string }>
+  ) => {
+    const nextOverrides = { ...letterFieldOverridesRef.current, ...patch };
+    letterFieldOverridesRef.current = nextOverrides;
+    setLetterFieldOverrides(nextOverrides);
     // Field edits make cached Appointment/Acceptance HTML stale.
     clearLetterPreviewHtmlCache();
-    setDetailsFieldRows((rows) =>
-      rows.map((r) => (r.id === row.id ? { ...r, value: nextValue } : r))
-    );
+    if (rowUpdates?.length) {
+      setDetailsFieldRows((rows) =>
+        rows.map((r) => {
+          const hit = rowUpdates.find((u) => u.id === r.id);
+          return hit ? { ...r, value: hit.value } : r;
+        })
+      );
+    }
     const docId = selectedCatalogDocumentId;
     const existing = docId ? documentDraftsRef.current[docId] : undefined;
     if (docId && applicationId && existing?.status === "saved") {
@@ -3788,7 +3907,7 @@ export default function ApplicationDetailsPage() {
         ...existing,
         status: "draft",
         pdfPath: null,
-        fieldValues: { ...letterFieldOverridesRef.current },
+        fieldValues: { ...nextOverrides },
       });
       if (revertSavedDocumentTimerRef.current) {
         clearTimeout(revertSavedDocumentTimerRef.current);
@@ -3803,6 +3922,25 @@ export default function ApplicationDetailsPage() {
       }, 700);
     }
     schedulePreviewRefreshForLetterFields();
+  };
+
+  const handleLetterFieldChange = (row: CatalogLetterFieldRow, nextValue: string) => {
+    const patch: Record<string, string> = { [row.token]: nextValue };
+    if (row.legacyToken) patch[row.legacyToken] = nextValue;
+    commitLetterFieldOverrides(patch, [{ id: row.id, value: nextValue }]);
+  };
+
+  const handleMirrorRemarksChange = (
+    remarksToken: string,
+    nextValue: string,
+    remarksRow: CatalogLetterFieldRow | null
+  ) => {
+    const patch: Record<string, string> = { [remarksToken]: nextValue };
+    if (remarksRow?.legacyToken) patch[remarksRow.legacyToken] = nextValue;
+    commitLetterFieldOverrides(
+      patch,
+      remarksRow ? [{ id: remarksRow.id, value: nextValue }] : undefined
+    );
   };
 
   useEffect(() => {
@@ -4032,7 +4170,7 @@ export default function ApplicationDetailsPage() {
         (hasDualLetters && ctx.templateType === "Architect" && !projectForPdf?.architect_user_id)
       ) {
         const coreSelect =
-          "title,project_info,save_plot_details,applicant_details,user_id,architect_user_id,application_urls";
+          "title,project_info,save_plot_details,building_details,applicant_details,user_id,architect_user_id,application_urls";
         const { data: directData } = await supabase
           .from("projects")
           .select(coreSelect)
@@ -4408,7 +4546,7 @@ export default function ApplicationDetailsPage() {
       let projectForSign = projectData;
       if (!projectForSign) {
         const coreSelect =
-          "title,project_info,save_plot_details,applicant_details,user_id,architect_user_id,application_urls";
+          "title,project_info,save_plot_details,building_details,applicant_details,user_id,architect_user_id,application_urls";
         const { data: directData } = await supabase
           .from("projects")
           .select(coreSelect)
@@ -5043,7 +5181,7 @@ export default function ApplicationDetailsPage() {
         let projectForSave = projectData;
         if (projectId) {
           const coreSelect =
-            "title,project_info,save_plot_details,applicant_details,user_id,architect_user_id,application_urls";
+            "title,project_info,save_plot_details,building_details,applicant_details,user_id,architect_user_id,application_urls";
           const { data: directData } = await supabase
             .from("projects")
             .select(coreSelect)
@@ -5595,7 +5733,8 @@ export default function ApplicationDetailsPage() {
                     disabled={disabled}
                     onClick={() => {
                       handlePreviewDocSelectionChange(normalizePreviewDocSelection(opt.value));
-                      scrollDocumentViewToTop(documentPaneScrollRef.current);
+                      scrollDocumentViewToTop(detailsPaneScrollRef.current);
+                      scrollDocumentViewToTop(previewPaneScrollRef.current);
                     }}
                     className={[
                       "rounded-lg px-3 py-2 text-left text-sm font-medium leading-snug transition-colors",
@@ -5661,7 +5800,7 @@ export default function ApplicationDetailsPage() {
 
         <div
           ref={documentPaneScrollRef}
-          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain pt-3 lg:flex-row lg:items-stretch lg:gap-0"
+          className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden pt-3 lg:flex-row lg:items-stretch lg:gap-0"
           style={
             {
               ["--details-pane-grow" as string]: detailsPanePercent,
@@ -5669,7 +5808,10 @@ export default function ApplicationDetailsPage() {
             } as CSSProperties
           }
         >
-          <div className="w-full min-w-0 lg:[flex:var(--details-pane-grow)_1_0%]">
+          <div
+            ref={detailsPaneScrollRef}
+            className="min-h-0 w-full min-w-0 max-h-[46vh] overflow-auto overscroll-contain lg:max-h-none lg:h-full lg:[flex:var(--details-pane-grow)_1_0%]"
+          >
           {detailsFieldsLoading &&
           detailsFieldRows.length === 0 &&
           detailsFieldsFallbackRows.length === 0 &&
@@ -5680,10 +5822,25 @@ export default function ApplicationDetailsPage() {
             !detailsFieldsError ? (
             <p className="text-sm text-gray-500">No letter fields to show yet.</p>
           ) : (
-            <div className="space-y-1.5 pr-1">
+            <div className="min-w-0 space-y-1.5 pr-1">
               {detailsFieldSections.map((section, sectionIndex) => {
                 const sectionKey = `${section.title}-${sectionIndex}`;
                 const open = openFieldSections[sectionKey] ?? sectionIndex === 0;
+                const mirrorRows = useMirrorTableLetterFields
+                  ? buildCatalogMirrorFieldRows(section.rows)
+                  : [];
+                const fieldCount = useMirrorTableLetterFields
+                  ? mirrorRows.length
+                  : section.rows.length;
+                const inputClass = (readOnly: boolean) =>
+                  readOnly
+                    ? "field-sizing-content max-h-none w-full cursor-default resize-none overflow-hidden break-words rounded border border-transparent bg-transparent px-2 py-1.5 text-sm leading-snug text-slate-700 outline-none"
+                    : "field-sizing-content max-h-none w-full resize-none overflow-hidden break-words rounded border border-slate-200 bg-white px-2 py-1.5 text-sm leading-snug text-slate-900 outline-none transition-colors hover:border-slate-300 focus:border-brand-blue focus:ring-2 focus:ring-brand-blue/20";
+                const autosizeTextArea = (el: HTMLTextAreaElement | null) => {
+                  if (!el) return;
+                  el.style.height = "auto";
+                  el.style.height = `${el.scrollHeight}px`;
+                };
                 return (
               <section
                 key={sectionKey}
@@ -5692,12 +5849,30 @@ export default function ApplicationDetailsPage() {
                 <button
                   type="button"
                   aria-expanded={open}
-                  onClick={() =>
+                  onClick={() => {
+                    const willOpen = !open;
                     setOpenFieldSections((current) => ({
                       ...current,
-                      [sectionKey]: !open,
-                    }))
-                  }
+                      [sectionKey]: willOpen,
+                    }));
+                    const srFromTitle = Number.parseInt(
+                      String(section.title).match(/^(\d+)\b/)?.[1] || "",
+                      10
+                    );
+                    const srNo =
+                      section.srNo ??
+                      (Number.isFinite(srFromTitle) && srFromTitle > 0
+                        ? srFromTitle
+                        : null);
+                    if (willOpen && srNo != null) {
+                      // Defer until accordion + preview layout settle.
+                      window.requestAnimationFrame(() => {
+                        window.setTimeout(() => {
+                          previewPaneHandleRef.current?.scrollToSrNo(srNo);
+                        }, 50);
+                      });
+                    }
+                  }}
                   className="flex w-full items-center gap-2 bg-slate-50 px-2.5 py-1.5 text-left hover:bg-slate-100"
                 >
                   <svg
@@ -5711,43 +5886,227 @@ export default function ApplicationDetailsPage() {
                     {section.title}
                   </span>
                   <span className="shrink-0 text-[10px] font-medium text-slate-400">
-                    {section.rows.length}
+                    {fieldCount}
                   </span>
                 </button>
               {open ? (
-              <div className="divide-y divide-slate-100 px-2">
-              {section.rows.map((row) => {
-                return (
-                  <label
-                    key={row.id}
-                    className="grid grid-cols-1 items-center gap-1 py-1.5 sm:grid-cols-[minmax(6.5rem,9rem)_1fr] sm:gap-2"
-                  >
-                    <span className="min-w-0 truncate text-xs font-medium text-slate-500">
-                      {row.label}
-                    </span>
-                    <input
-                      type="text"
-                      value={row.value}
-                      readOnly={row.readOnly}
-                      onChange={(e) => {
-                        if (!row.readOnly) handleLetterFieldChange(row, e.target.value);
-                      }}
-                      placeholder={row.readOnly ? undefined : `Enter ${row.label}`}
-                      aria-readonly={row.readOnly || undefined}
-                      title={
-                        row.readOnly
-                          ? "This value comes from the project and can’t be edited"
-                          : undefined
-                      }
-                      className={
-                        row.readOnly
-                          ? "w-full cursor-default rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-sm text-slate-700 outline-none"
-                          : "w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-sm text-slate-900 outline-none transition-colors focus:border-brand-blue focus:ring-2 focus:ring-brand-blue/20"
-                      }
-                    />
-                  </label>
-                );
-              })}
+              <div className="border-t border-slate-200 bg-white">
+                {useMirrorTableLetterFields ? (
+                <div className="min-w-0">
+                  <table className="w-full table-fixed border-collapse text-left">
+                    <colgroup>
+                      <col className={particularsTableLayout?.hasReferenceColumn ? "w-[28%]" : "w-[36%]"} />
+                      {particularsTableLayout?.hasReferenceColumn ? (
+                        <col className="w-[22%]" />
+                      ) : null}
+                      <col className={particularsTableLayout?.hasReferenceColumn ? "w-[28%]" : "w-[40%]"} />
+                      <col className="w-[22%]" />
+                    </colgroup>
+                    <thead className="sticky top-0 z-[1]">
+                      <tr className="bg-slate-100">
+                        <th
+                          scope="col"
+                          className="border-b border-r border-slate-200 bg-slate-100 px-2 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600"
+                        >
+                          Particulars
+                        </th>
+                        {particularsTableLayout?.hasReferenceColumn ? (
+                          <th
+                            scope="col"
+                            className="border-b border-r border-slate-200 bg-slate-100 px-2 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600"
+                          >
+                            Reference
+                          </th>
+                        ) : null}
+                        <th
+                          scope="col"
+                          className="border-b border-r border-slate-200 bg-slate-100 px-2 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600"
+                        >
+                          To be filled
+                        </th>
+                        <th
+                          scope="col"
+                          className="border-b border-slate-200 bg-slate-100 px-2 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600"
+                        >
+                          Remarks
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {mirrorRows.map((mirror, rowIndex) => {
+                        const row = mirror.value;
+                        const particularsLabel = particularsLabelForLetterFieldRow(
+                          row,
+                          particularsTableLayout
+                        );
+                        const referenceLabel = referenceLabelForLetterFieldRow(
+                          row,
+                          particularsTableLayout
+                        );
+                        const remarksBare = mirror.remarksToken.replace(
+                          /^\{\{|\}\}$/g,
+                          ""
+                        );
+                        const hasExplicitRemarks =
+                          mirror.remarks != null ||
+                          Object.prototype.hasOwnProperty.call(
+                            letterFieldOverrides,
+                            mirror.remarksToken
+                          ) ||
+                          Object.prototype.hasOwnProperty.call(
+                            letterFieldOverrides,
+                            remarksBare
+                          );
+                        const remarksRaw = mirror.remarks
+                          ? mirror.remarks.value
+                          : letterFieldOverrides[mirror.remarksToken] ??
+                            letterFieldOverrides[remarksBare] ??
+                            "";
+                        // Never echo the value cell into Remarks (Word sheet leaves it blank).
+                        const remarksValue =
+                          !hasExplicitRemarks ||
+                          (remarksRaw.trim() !== "" &&
+                            remarksRaw.trim() === row.value.trim() &&
+                            !mirror.remarks)
+                            ? ""
+                            : remarksRaw;
+                        const remarksReadOnly = Boolean(mirror.remarks?.readOnly);
+                        return (
+                          <tr
+                            key={row.id}
+                            className={rowIndex % 2 === 0 ? "bg-white" : "bg-slate-50/70"}
+                          >
+                            <th
+                              scope="row"
+                              title={particularsLabel}
+                              className="border-b border-r border-slate-200 px-2 py-2 align-top text-xs font-medium leading-snug text-slate-700"
+                            >
+                              <span className="whitespace-normal break-words font-medium">
+                                {particularsLabel}
+                              </span>
+                            </th>
+                            {particularsTableLayout?.hasReferenceColumn ? (
+                              <td
+                                title={referenceLabel || undefined}
+                                className="border-b border-r border-slate-200 px-2 py-2 align-top text-[11px] leading-snug text-slate-500"
+                              >
+                                <span className="whitespace-normal break-words">
+                                  {referenceLabel || "—"}
+                                </span>
+                              </td>
+                            ) : null}
+                            <td className="border-b border-r border-slate-200 p-1.5 align-top">
+                              <textarea
+                                value={row.value}
+                                readOnly={row.readOnly}
+                                rows={1}
+                                ref={autosizeTextArea}
+                                onChange={(e) => {
+                                  autosizeTextArea(e.currentTarget);
+                                  if (!row.readOnly) handleLetterFieldChange(row, e.target.value);
+                                }}
+                                placeholder={row.readOnly ? undefined : `Enter ${row.label}`}
+                                aria-label={row.label}
+                                aria-readonly={row.readOnly || undefined}
+                                title={
+                                  row.readOnly
+                                    ? "This value comes from the project and can’t be edited"
+                                    : undefined
+                                }
+                                className={inputClass(row.readOnly)}
+                              />
+                            </td>
+                            <td className="border-b border-slate-200 p-1.5 align-top">
+                              <textarea
+                                value={remarksValue}
+                                readOnly={remarksReadOnly}
+                                rows={1}
+                                ref={autosizeTextArea}
+                                onChange={(e) => {
+                                  autosizeTextArea(e.currentTarget);
+                                  if (!remarksReadOnly) {
+                                    handleMirrorRemarksChange(
+                                      mirror.remarksToken,
+                                      e.target.value,
+                                      mirror.remarks
+                                    );
+                                  }
+                                }}
+                                placeholder="—"
+                                aria-label={`Remarks for ${row.label}`}
+                                aria-readonly={remarksReadOnly || undefined}
+                                className={inputClass(remarksReadOnly)}
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full table-fixed border-collapse text-left">
+                    <colgroup>
+                      <col className="w-[42%]" />
+                      <col className="w-[58%]" />
+                    </colgroup>
+                    <thead className="sticky top-0 z-[1]">
+                      <tr className="bg-slate-100">
+                        <th
+                          scope="col"
+                          className="border-b border-r border-slate-200 bg-slate-100 px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600"
+                        >
+                          Field
+                        </th>
+                        <th
+                          scope="col"
+                          className="border-b border-slate-200 bg-slate-100 px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600"
+                        >
+                          Value
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {section.rows.map((row, rowIndex) => (
+                        <tr
+                          key={row.id}
+                          className={rowIndex % 2 === 0 ? "bg-white" : "bg-slate-50/70"}
+                        >
+                          <th
+                            scope="row"
+                            title={row.label}
+                            className="border-b border-r border-slate-200 px-2.5 py-2 align-middle text-xs font-medium leading-snug text-slate-700"
+                          >
+                            <span className="line-clamp-2 break-words font-medium">
+                              {row.label}
+                            </span>
+                          </th>
+                          <td className="border-b border-slate-200 p-1.5 align-middle">
+                            <input
+                              type="text"
+                              value={row.value}
+                              readOnly={row.readOnly}
+                              onChange={(e) => {
+                                if (!row.readOnly) handleLetterFieldChange(row, e.target.value);
+                              }}
+                              placeholder={row.readOnly ? undefined : `Enter ${row.label}`}
+                              aria-label={row.label}
+                              aria-readonly={row.readOnly || undefined}
+                              title={
+                                row.readOnly
+                                  ? "This value comes from the project and can’t be edited"
+                                  : undefined
+                              }
+                              className={inputClass(row.readOnly)}
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                )}
               </div>
               ) : null}
               </section>
@@ -5800,8 +6159,13 @@ export default function ApplicationDetailsPage() {
               <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
             </div>
           </div>
-          <div className="w-full min-w-0 lg:[flex:var(--preview-pane-grow)_1_0%]">
+          <div
+            ref={previewPaneScrollRef}
+            className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden lg:h-full lg:[flex:var(--preview-pane-grow)_1_0%]"
+          >
             <ApplicationDocumentPreviewPane
+              ref={previewPaneHandleRef}
+              scrollParentRef={previewPaneScrollRef}
               title={
                 selectedApplication ? `${selectedApplication} Preview` : "Application Preview"
               }

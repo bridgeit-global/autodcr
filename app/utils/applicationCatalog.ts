@@ -391,6 +391,8 @@ export function filterCatalogPlaceholdersUsedInTemplate(
 export type CatalogLetterFieldSection = {
   title: string;
   rows: CatalogLetterFieldRow[];
+  /** Parsed particulars Sr No when grouped from a form-grid table. */
+  srNo?: number;
 };
 
 /** Group letter fields by `section_label` from Supabase. */
@@ -409,6 +411,483 @@ export function groupCatalogLetterFieldRows(
     else sections.push({ title, rows: [row] });
   }
   return sections;
+}
+
+/** True when this letter field is a standalone remarks placeholder. */
+export function isCatalogRemarksFieldRow(row: CatalogLetterFieldRow): boolean {
+  return /_remarks$/i.test(row.id) || /_REMARKS\}\}?$/i.test(row.token);
+}
+
+/** Remarks token for a value field: `{{FOO}}` → `{{FOO_REMARKS}}`. */
+export function catalogRemarksTokenForField(row: CatalogLetterFieldRow): string {
+  const bare = row.token.replace(/^\{\{|\}\}$/g, "").replace(/_REMARKS$/i, "");
+  return `{{${bare}_REMARKS}}`;
+}
+
+/** Pair fee-style `*_amount` / value rows with a sibling `*_remarks` row when present. */
+export function findPairedRemarksRow(
+  sectionRows: CatalogLetterFieldRow[],
+  valueRow: CatalogLetterFieldRow
+): CatalogLetterFieldRow | undefined {
+  if (isCatalogRemarksFieldRow(valueRow)) return undefined;
+  const candidates = new Set([
+    `${valueRow.id}_remarks`,
+    valueRow.id.replace(/_amount$/, "_remarks"),
+  ]);
+  return sectionRows.find((row) => candidates.has(row.id));
+}
+
+export type CatalogMirrorFieldRow = {
+  index: number;
+  value: CatalogLetterFieldRow;
+  /** Catalog remarks row when already seeded (e.g. fee letter). */
+  remarks: CatalogLetterFieldRow | null;
+  remarksToken: string;
+};
+
+/**
+ * Design 2 mirror rows: value fields only; remarks paired or synthetic token.
+ * Standalone remarks placeholders are folded into the Remarks column.
+ */
+export function buildCatalogMirrorFieldRows(
+  sectionRows: CatalogLetterFieldRow[]
+): CatalogMirrorFieldRow[] {
+  const out: CatalogMirrorFieldRow[] = [];
+  let index = 0;
+  for (const row of sectionRows) {
+    if (isCatalogRemarksFieldRow(row)) continue;
+    const paired = findPairedRemarksRow(sectionRows, row) ?? null;
+    index += 1;
+    out.push({
+      index,
+      value: row,
+      remarks: paired,
+      remarksToken: paired?.token ?? catalogRemarksTokenForField(row),
+    });
+  }
+  return out;
+}
+
+export type CatalogParticularsTableGroup = {
+  srNo: number;
+  /** Accordion title from the particulars cell (first line). */
+  title: string;
+  /** Non-remarks `{{TOKEN}}`s in document order for this Sr No. */
+  valueTokens: string[];
+};
+
+export type CatalogParticularsTableLayout = {
+  groups: CatalogParticularsTableGroup[];
+  /** `{{TOKEN}}` → Sr No (value + remarks tokens). */
+  tokenSrNo: Record<string, number>;
+  /** `{{TOKEN}}` → particulars label from the HTML row that contains the token. */
+  tokenParticulars: Record<string, string>;
+  /** `{{TOKEN}}` → reference / clause text from the HTML row. */
+  tokenReference: Record<string, string>;
+  /** True when the template table has a Reference column. */
+  hasReferenceColumn: boolean;
+};
+
+const MUSTACHE_TOKEN_RE = /\{\{[A-Za-z0-9_]+\}\}/g;
+
+function extractMustacheTokens(text: string): string[] {
+  const out: string[] = [];
+  for (const match of text.matchAll(MUSTACHE_TOKEN_RE)) {
+    out.push(match[0]);
+  }
+  return out;
+}
+
+function collapseParticularsLabel(raw: string): string {
+  const line =
+    raw
+      .replace(/\u00a0/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .split(/(?<=[.?!])\s+|:\s*/)[0] ?? raw;
+  const cleaned = line.replace(/\s+/g, " ").trim();
+  if (cleaned.length <= 72) return cleaned || "Details";
+  return `${cleaned.slice(0, 69).trim()}…`;
+}
+
+function normalizeCellText(raw: string): string {
+  return raw.replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function directCellElements(tr: Element): Element[] {
+  return Array.from(tr.children).filter(
+    (el) => el.tagName === "TD" || el.tagName === "TH"
+  );
+}
+
+type ParticularsColumnMap = {
+  sr: number | null;
+  particulars: number | null;
+  reference: number | null;
+  value: number | null;
+  remarks: number | null;
+};
+
+function mapParticularsTableColumns(table: Element): ParticularsColumnMap {
+  const headRow =
+    table.querySelector("thead tr") ?? table.querySelector("tr");
+  const heads = headRow ? directCellElements(headRow) : [];
+  const map: ParticularsColumnMap = {
+    sr: null,
+    particulars: null,
+    reference: null,
+    value: null,
+    remarks: null,
+  };
+  heads.forEach((cell, index) => {
+    const t = normalizeCellText(cell.textContent ?? "").toLowerCase();
+    if (map.sr == null && (t.includes("sr") || t === "no" || t.includes("sr no"))) {
+      map.sr = index;
+      return;
+    }
+    if (map.particulars == null && t.includes("particular")) {
+      map.particulars = index;
+      return;
+    }
+    if (map.reference == null && t.includes("reference")) {
+      map.reference = index;
+      return;
+    }
+    if (
+      map.value == null &&
+      (t.includes("to be filled") ||
+        t.includes("filled by") ||
+        t.includes("architect") && t.includes("fill"))
+    ) {
+      map.value = index;
+      return;
+    }
+    if (map.remarks == null && t.includes("remark")) {
+      map.remarks = index;
+    }
+  });
+  // Fallbacks for CFO-like 5-col tables when headers are sparse.
+  if (map.particulars == null && heads.length >= 2) map.particulars = 1;
+  if (map.reference == null && heads.length >= 5) map.reference = 2;
+  if (map.value == null && heads.length >= 4) {
+    map.value = map.remarks != null ? map.remarks - 1 : heads.length - 2;
+  }
+  if (map.remarks == null && heads.length >= 2) map.remarks = heads.length - 1;
+  return map;
+}
+
+function cellAt(cells: Element[], index: number | null): Element | null {
+  if (index == null || index < 0 || index >= cells.length) return null;
+  return cells[index] ?? null;
+}
+
+/**
+ * True for architect fill-in forms (CFO-style), not fee/rate schedules.
+ * Fee letters often have Sr + Particulars + Remarks + Rate/Amount — those must not
+ * trigger the Particulars | Input | Remarks letter-field UI.
+ */
+function isParticularsFormTable(table: Element): boolean {
+  if (table.classList.contains("fee-table")) return false;
+  const head = (
+    table.querySelector("thead")?.textContent ??
+    table.querySelector("tr")?.textContent ??
+    ""
+  ).toLowerCase();
+  // Calculation / tariff tables (fee letters, etc.)
+  if (
+    (head.includes("rate") || head.includes("₹") || head.includes("rs.")) &&
+    (head.includes("amount") || head.includes("area"))
+  ) {
+    return false;
+  }
+  const hasParticulars = head.includes("particular");
+  const hasRemarks = head.includes("remark");
+  const hasFillByArchitect =
+    head.includes("to be filled") || head.includes("filled by architect");
+  const hasReference = /\breference\b/.test(head);
+  const hasSrMarkedCells = Boolean(table.querySelector("td.sr, th.sr"));
+  // CFO form: Particulars + Remarks + (fill column | reference | td.sr markers)
+  if (
+    hasParticulars &&
+    hasRemarks &&
+    (hasFillByArchitect || hasReference || hasSrMarkedCells)
+  ) {
+    return true;
+  }
+  // Marked Sr cells + particulars (even if header wording varies)
+  if (hasSrMarkedCells && hasParticulars) return true;
+  return false;
+}
+
+function parseSrNoFromCell(cell: Element | null | undefined): number | null {
+  if (!cell) return null;
+  const text = (cell.textContent ?? "").replace(/\s+/g, " ").trim();
+  if (!/^\d{1,3}$/.test(text)) return null;
+  const n = Number(text);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function findSrCell(tr: Element, cells: Element[]): Element | null {
+  const marked = tr.querySelector(":scope > td.sr, :scope > th.sr");
+  if (marked) return marked;
+  if (!cells.length) return null;
+  const first = cells[0];
+  return parseSrNoFromCell(first) != null ? first : null;
+}
+
+/**
+ * Detect a Particulars / Sr / Remarks table in catalog HTML and build Sr-no groups
+ * from row structure + `{{TOKEN}}`s. Returns null when no such table exists.
+ */
+export function parseCatalogParticularsTableLayout(
+  html: string | null | undefined
+): CatalogParticularsTableLayout | null {
+  if (!html?.trim() || typeof DOMParser === "undefined") return null;
+  let doc: Document;
+  try {
+    doc = new DOMParser().parseFromString(html, "text/html");
+  } catch {
+    return null;
+  }
+  const table = Array.from(doc.querySelectorAll("table")).find(isParticularsFormTable);
+  if (!table) return null;
+  const columns = mapParticularsTableColumns(table);
+  const bodyRows = Array.from(
+    (table.querySelector("tbody") ?? table).querySelectorAll(":scope > tr")
+  ).filter((tr) => !tr.closest("thead") && tr.querySelector("td, th"));
+
+  type Draft = {
+    srNo: number;
+    title: string;
+    valueTokens: string[];
+    tokenParticulars: Record<string, string>;
+    tokenReference: Record<string, string>;
+  };
+  const drafts: Draft[] = [];
+  let current: Draft | null = null;
+
+  const flush = () => {
+    if (!current) return;
+    if (current.valueTokens.length > 0 || Object.keys(current.tokenParticulars).length > 0) {
+      drafts.push(current);
+    }
+    current = null;
+  };
+
+  for (const tr of bodyRows) {
+    const cells = directCellElements(tr);
+    if (!cells.length) continue;
+    const srCell = findSrCell(tr, cells);
+    const srNo = parseSrNoFromCell(srCell);
+    // Continuation rows omit the Sr cell when rowspan is used — remap column indices.
+    const colShift =
+      srNo == null && columns.sr != null && columns.particulars === 1 ? 1 : 0;
+    const idx = (absolute: number | null): number | null => {
+      if (absolute == null) return null;
+      if (colShift === 0) return absolute;
+      if (columns.sr != null && absolute === columns.sr) return null;
+      return Math.max(0, absolute - colShift);
+    };
+
+    if (srNo != null) {
+      flush();
+      const particularsCell =
+        cellAt(cells, columns.particulars) ??
+        cellAt(cells, (columns.sr ?? 0) + 1) ??
+        cells[1] ??
+        cells[0];
+      current = {
+        srNo,
+        title: collapseParticularsLabel(particularsCell?.textContent ?? `Item ${srNo}`),
+        valueTokens: [],
+        tokenParticulars: {},
+        tokenReference: {},
+      };
+    }
+    if (!current) continue;
+
+    const particularsCell =
+      cellAt(cells, idx(columns.particulars)) ??
+      (srNo != null ? cellAt(cells, (columns.sr ?? 0) + 1) : cells[0]);
+    const referenceCell = cellAt(cells, idx(columns.reference));
+    const valueCell = cellAt(cells, idx(columns.value));
+    const remarksCell = cellAt(cells, idx(columns.remarks));
+    const rowParticulars = collapseParticularsLabel(
+      particularsCell?.textContent ?? current.title
+    );
+    const rowReference = normalizeCellText(referenceCell?.textContent ?? "");
+
+    const tokenSources: Element[] = [];
+    for (const cell of [valueCell, remarksCell, ...cells]) {
+      if (!cell) continue;
+      if (srCell && cell === srCell) continue;
+      if (particularsCell && cell === particularsCell) continue;
+      if (referenceCell && cell === referenceCell) continue;
+      if ((cell.innerHTML || "").includes("{{") && !tokenSources.includes(cell)) {
+        tokenSources.push(cell);
+      }
+    }
+    const orderedTokens: string[] = [];
+    const seen = new Set<string>();
+    for (const cell of tokenSources) {
+      const isRemarksCol = remarksCell != null && cell === remarksCell;
+      for (const token of extractMustacheTokens(cell.innerHTML || "")) {
+        if (seen.has(token)) continue;
+        seen.add(token);
+        current.tokenParticulars[token] = rowParticulars;
+        if (rowReference) current.tokenReference[token] = rowReference;
+        if (!isRemarksCol && !/_REMARKS\}\}?$/i.test(token)) {
+          orderedTokens.push(token);
+        }
+      }
+    }
+    if (!orderedTokens.length) {
+      for (const token of extractMustacheTokens(valueCell?.innerHTML || tr.innerHTML || "")) {
+        if (seen.has(token)) continue;
+        seen.add(token);
+        current.tokenParticulars[token] = rowParticulars;
+        if (rowReference) current.tokenReference[token] = rowReference;
+        if (!/_REMARKS\}\}?$/i.test(token)) orderedTokens.push(token);
+      }
+    }
+    for (const token of orderedTokens) {
+      if (!current.valueTokens.includes(token)) current.valueTokens.push(token);
+    }
+  }
+  flush();
+
+  if (!drafts.length) return null;
+
+  const tokenSrNo: Record<string, number> = {};
+  const tokenParticulars: Record<string, string> = {};
+  const tokenReference: Record<string, string> = {};
+  const groups: CatalogParticularsTableGroup[] = drafts.map((d) => {
+    for (const [token, label] of Object.entries(d.tokenParticulars)) {
+      tokenSrNo[token] = d.srNo;
+      if (!tokenParticulars[token]) tokenParticulars[token] = label;
+    }
+    for (const [token, ref] of Object.entries(d.tokenReference)) {
+      if (!tokenReference[token]) tokenReference[token] = ref;
+    }
+    for (const token of d.valueTokens) {
+      tokenSrNo[token] = d.srNo;
+    }
+    return {
+      srNo: d.srNo,
+      title: d.title,
+      valueTokens: d.valueTokens,
+    };
+  });
+
+  return {
+    groups,
+    tokenSrNo,
+    tokenParticulars,
+    tokenReference,
+    hasReferenceColumn: columns.reference != null,
+  };
+}
+
+/** True when template HTML contains a Particulars/Sr table layout. */
+export function catalogDocumentUsesMirrorTableLetterFields(
+  layout: CatalogParticularsTableLayout | null | undefined
+): boolean {
+  return Boolean(layout?.groups.length);
+}
+
+function mirrorSrNoForLetterFieldRow(
+  row: CatalogLetterFieldRow,
+  layout: CatalogParticularsTableLayout
+): number | null {
+  if (layout.tokenSrNo[row.token] != null) return layout.tokenSrNo[row.token];
+  if (row.legacyToken && layout.tokenSrNo[`{{${row.legacyToken}}}`] != null) {
+    return layout.tokenSrNo[`{{${row.legacyToken}}}`];
+  }
+  const bare = row.token.replace(/^\{\{|\}\}$/g, "");
+  if (layout.tokenSrNo[`{{${bare}}}`] != null) return layout.tokenSrNo[`{{${bare}}}`];
+  return null;
+}
+
+/**
+ * Group letter fields into one accordion per parsed document Sr No.
+ * Unmapped tokens fall back to `section_label` grouping.
+ */
+export function groupCatalogMirrorTableFieldRows(
+  rows: CatalogLetterFieldRow[],
+  layout: CatalogParticularsTableLayout
+): CatalogLetterFieldSection[] {
+  if (!rows.length) return [];
+  const titleBySr = new Map(layout.groups.map((g) => [g.srNo, g.title]));
+  const orderBySr = new Map(
+    layout.groups.map((g) => [g.srNo, new Map(g.valueTokens.map((t, i) => [t, i]))])
+  );
+  const buckets = new Map<number, CatalogLetterFieldRow[]>();
+  const unmapped: CatalogLetterFieldRow[] = [];
+  for (const row of rows) {
+    const sr = mirrorSrNoForLetterFieldRow(row, layout);
+    if (sr == null) {
+      unmapped.push(row);
+      continue;
+    }
+    const list = buckets.get(sr) ?? [];
+    list.push(row);
+    buckets.set(sr, list);
+  }
+  const sections: CatalogLetterFieldSection[] = [...buckets.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([sr, sectionRows]) => {
+      const order = orderBySr.get(sr);
+      const sorted = [...sectionRows].sort((a, b) => {
+        const ai = order?.get(a.token) ?? Number.MAX_SAFE_INTEGER;
+        const bi = order?.get(b.token) ?? Number.MAX_SAFE_INTEGER;
+        return ai - bi;
+      });
+      return {
+        title: `${sr}. ${titleBySr.get(sr) ?? "Details"}`,
+        rows: sorted,
+        srNo: sr,
+      };
+    });
+  if (unmapped.length) {
+    sections.push(...groupCatalogLetterFieldRows(unmapped));
+  }
+  return sections;
+}
+
+/**
+ * Prefer document particulars text when this token is the only value in that
+ * HTML row. When several tokens share one particulars cell (e.g. firm + address
+ * lines), keep catalog field labels so the left pane does not repeat the same
+ * title on every line.
+ */
+export function particularsLabelForLetterFieldRow(
+  row: CatalogLetterFieldRow,
+  layout: CatalogParticularsTableLayout | null | undefined
+): string {
+  if (!layout) return row.label;
+  const byToken = layout.tokenParticulars ?? {};
+  const docLabel =
+    byToken[row.token] ||
+    byToken[`{{${row.token.replace(/^\{\{|\}\}$/g, "")}}}`] ||
+    "";
+  if (!docLabel) return row.label;
+  const sharedCount = Object.values(byToken).filter((label) => label === docLabel).length;
+  if (sharedCount > 1) return row.label;
+  return docLabel;
+}
+
+/** Reference / clause text from the parsed particulars table row. */
+export function referenceLabelForLetterFieldRow(
+  row: CatalogLetterFieldRow,
+  layout: CatalogParticularsTableLayout | null | undefined
+): string {
+  if (!layout) return "";
+  const byToken = layout.tokenReference ?? {};
+  return (
+    byToken[row.token] ||
+    byToken[`{{${row.token.replace(/^\{\{|\}\}$/g, "")}}}`] ||
+    ""
+  );
 }
 
 const templateHtmlByFile = new Map<string, Promise<string | null>>();
@@ -982,6 +1461,20 @@ function stringifyCatalogValue(value: unknown): string {
   return String(value).trim();
 }
 
+/** Indian grouping without ₹, with `/-` (e.g. `1,74,900/-`) for Fire fee table amounts. */
+function formatFireFeeAmountInr(amount: number): string {
+  if (!Number.isFinite(amount)) return "";
+  const rounded = Math.round(amount);
+  const s = String(Math.abs(rounded));
+  let withCommas = s;
+  if (s.length > 3) {
+    const lastThree = s.slice(-3);
+    const rest = s.slice(0, -3);
+    withCommas = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ",") + "," + lastThree;
+  }
+  return `${rounded < 0 ? "-" : ""}${withCommas}/-`;
+}
+
 export type CatalogProjectSource = {
   title?: string | null;
   project_info?: JsonRecord | null;
@@ -992,6 +1485,10 @@ export type CatalogProjectSource = {
   consultant_coa_expiry?: string | null;
   /** Session / auth LBS expiry when applicant rows omit it. */
   consultant_lbs_expiry?: string | null;
+  /** Architect / L.S. email (roster or auth) — Fire CFO form contact. */
+  architect_email?: string | null;
+  /** Architect / L.S. phone / alternate_phone (roster or auth) — Fire CFO form contact. */
+  architect_mobile?: string | null;
   /**
    * Application `created_at` (ISO) → `{{APPOINTMENT_DATE}}` on consultant /
    * supervision memos (date the application was created).
@@ -1218,6 +1715,51 @@ export function resolveCatalogPlaceholderValue(
     if (placeholder.id === "bp_organisation" || placeholder.token === "{{BP_ORGANISATION}}") {
       return "Brihanmumbai Municipal Corporation";
     }
+    // Fire Brigade To-block organisation fallback (office row may leave organisation blank).
+    if (placeholder.id === "fire_organisation" || placeholder.token === "{{FIRE_ORGANISATION}}") {
+      return "Brihanmumbai Municipal Corporation";
+    }
+    // Fire CFO form — Architect email / telephone.
+    if (placeholder.id === "fire_arch_email" || placeholder.token === "{{FIRE_ARCH_EMAIL}}") {
+      const arch = findArchitectOrLsApplicant(applicants);
+      return (
+        stringifyCatalogValue(arch?.email ?? arch?.Email) ||
+        stringifyCatalogValue(project?.architect_email)
+      );
+    }
+    if (placeholder.id === "fire_arch_tel_no" || placeholder.token === "{{FIRE_ARCH_TEL_NO}}") {
+      const arch = findArchitectOrLsApplicant(applicants);
+      return (
+        stringifyCatalogValue(
+          arch?.alternate_phone ??
+            arch?.alternatePhone ??
+            arch?.mobile ??
+            arch?.phone ??
+            arch?.telephone ??
+            arch?.tel
+        ) || stringifyCatalogValue(project?.architect_mobile)
+      );
+    }
+    // Provisional Fire NOC fee letter — Amount = fixed rate × Gross Plot Area.
+    if (
+      placeholder.id === "scrutiny_fee_amount" ||
+      placeholder.token === "{{SCRUTINY_FEE_AMOUNT}}" ||
+      placeholder.id === "fire_service_fee_amount" ||
+      placeholder.token === "{{FIRE_SERVICE_FEE_AMOUNT}}"
+    ) {
+      const areaRaw = stringifyCatalogValue(
+        project?.save_plot_details?.grossPlotArea ??
+          project?.save_plot_details?.gross_plot_area
+      );
+      const area = Number.parseFloat(areaRaw.replace(/,/g, ""));
+      if (!Number.isFinite(area) || area <= 0) return "";
+      const rate =
+        placeholder.id === "fire_service_fee_amount" ||
+        placeholder.token === "{{FIRE_SERVICE_FEE_AMOUNT}}"
+          ? 159
+          : 15.9;
+      return formatFireFeeAmountInr(area * rate);
+    }
     // Suburb/region from plot (City | Western | Eastern) — no "Suburb" suffix.
     if (placeholder.id === "suburb" || placeholder.token === "{{SUBURB}}") {
       return resolveSuburbFromPlotDetails(project?.save_plot_details);
@@ -1437,6 +1979,17 @@ export function resolveCatalogPlaceholderValue(
   if (placeholder.source_table === "projects") {
     const path = placeholder.source_column || "";
     if (path === "title") return stringifyCatalogValue(project?.title);
+    // Building Details → Height (prefer direct read; avoids blank when bag path is stale).
+    if (
+      placeholder.id === "height_of_building" ||
+      placeholder.id === "building_height" ||
+      placeholder.token === "{{HEIGHT_OF_BUILDING}}" ||
+      placeholder.token === "{{BUILDING_HEIGHT}}" ||
+      path === "building_details->>height"
+    ) {
+      const fromBd = stringifyCatalogValue(project?.building_details?.height);
+      if (fromBd) return fromBd;
+    }
     const bag = {
       project_info: project?.project_info ?? {},
       save_plot_details: project?.save_plot_details ?? {},

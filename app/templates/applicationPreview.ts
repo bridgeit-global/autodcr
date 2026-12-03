@@ -151,9 +151,18 @@ export type ApplicationPreviewSource = {
       villageName?: string;
       roadName?: string;
       majorUseOfPlot?: string;
+      grossPlotArea?: string | number;
       /** DigiSatbara primary PR download date → Plot Area Certificate {{DATE_OF_PRC}}. */
       prcDownloadDate?: string;
       prc_download_date?: string;
+    } | null;
+    /** Building Details page — height, FSI, etc. */
+    building_details?: {
+      height?: string | number;
+      buildingType?: string;
+      fsiBuiltUpArea?: string | number;
+      grossConstructionArea?: string | number;
+      [key: string]: unknown;
     } | null;
     applicant_details?: {
       applicants?: Array<{
@@ -792,34 +801,42 @@ export function mapToPdfFieldValues(
     );
   }
 
-  if (isFireConsultantLetter) {
-    const fireBrigadeAddressRaw = resolveFireBrigadeOffice(
-      wardForProjectToken,
-      selectOfficesForAuthority(source?.fireConsultantOfficesByKey, planningAuthority)
-    );
-    if (fireBrigadeAddressRaw) {
-      const fireAddressFormatted = formatAddressLinesForLetterDisplay(
+  // Ward → Mumbai Fire Brigade RCC office (Fire Consultant letters + Fire department forms).
+  const fireBrigadeAddressRaw = resolveFireBrigadeOffice(
+    wardForProjectToken,
+    selectOfficesForAuthority(source?.fireConsultantOfficesByKey, planningAuthority)
+  );
+  const fireBrigadeAddressFormatted = fireBrigadeAddressRaw
+    ? formatAddressLinesForLetterDisplay(
+        fireBrigadeAddressRaw.line1,
         fireBrigadeAddressRaw.line2,
-        fireBrigadeAddressRaw.line3,
-        ""
-      );
-      buildingProposalAddress = {
-        officerName: fireBrigadeAddressRaw.officerName,
-        organisation: fireBrigadeAddressRaw.organisation,
-        line1: fireAddressFormatted.line1,
-        line2: fireAddressFormatted.line2,
-        line3: fireAddressFormatted.line3,
-      };
-      buildingProposalBaseDesignation = "";
-      officerDesignationDisplay = "";
-      officerZoneSuffix = "";
-      buildingProposalOfficerLine = "";
-      const fireLine2 = fireBrigadeAddressRaw.line1.trim();
-      buildingProposalToHeader = {
-        line1: fireBrigadeAddressRaw.officerName.trim(),
-        line2: fireLine2.endsWith(",") ? fireLine2 : `${fireLine2},`,
-      };
-    }
+        fireBrigadeAddressRaw.line3
+      )
+    : null;
+
+  if (isFireConsultantLetter && fireBrigadeAddressRaw) {
+    // Legacy Fire Consultant appointment/acceptance still remaps BP To-block tokens.
+    const fireAddressFormatted = formatAddressLinesForLetterDisplay(
+      fireBrigadeAddressRaw.line2,
+      fireBrigadeAddressRaw.line3,
+      ""
+    );
+    buildingProposalAddress = {
+      officerName: fireBrigadeAddressRaw.officerName,
+      organisation: fireBrigadeAddressRaw.organisation,
+      line1: fireAddressFormatted.line1,
+      line2: fireAddressFormatted.line2,
+      line3: fireAddressFormatted.line3,
+    };
+    buildingProposalBaseDesignation = "";
+    officerDesignationDisplay = "";
+    officerZoneSuffix = "";
+    buildingProposalOfficerLine = "";
+    const fireLine2 = fireBrigadeAddressRaw.line1.trim();
+    buildingProposalToHeader = {
+      line1: fireBrigadeAddressRaw.officerName.trim(),
+      line2: fireLine2.endsWith(",") ? fireLine2 : `${fireLine2},`,
+    };
   }
   const suffix = templateTypeToPdfTokenSuffix(templateType);
   const genericConsultantTemplateTokens: Record<string, string> = {
@@ -927,6 +944,14 @@ export function mapToPdfFieldValues(
           wardForProjectToken
         )
       : "",
+    // Fire Brigade To-block (Provisional Fire NOC and other Fire department HTML).
+    "{{FIRE_OFFICER_NAME}}": fireBrigadeAddressRaw?.officerName?.trim() || "",
+    "{{FIRE_ORGANISATION}}":
+      fireBrigadeAddressRaw?.organisation?.trim() ||
+      "Brihanmumbai Municipal Corporation",
+    "{{FIRE_ADDRESS_LINE_1}}": fireBrigadeAddressFormatted?.line1 || "",
+    "{{FIRE_ADDRESS_LINE_2}}": fireBrigadeAddressFormatted?.line2 || "",
+    "{{FIRE_ADDRESS_LINE_3}}": fireBrigadeAddressFormatted?.line3 || "",
     project_Acceptance_EEBP_Pincode:
       resolveAcceptanceEebpPincode(
         source?.projectData?.project_info?.pincode,
@@ -1277,14 +1302,31 @@ const PDF_MARGIN_SIDE_PT = 36;
 const PDF_CONTENT_WIDTH_PT = A4_PAGE_WIDTH_PT - PDF_MARGIN_SIDE_PT * 2;
 const PDF_CONTENT_HEIGHT_PT = A4_PAGE_HEIGHT_PT - PDF_MARGIN_TOP_PT - PDF_MARGIN_BOTTOM_PT;
 
-// Safety cap: if browser rendering still produces more than this many pages,
-// the image is proportionally shrunk so it fits exactly within the cap.
+// Safety cap for appointment-style letters: if browser rendering still produces
+// more than this many pages, the image is proportionally shrunk to fit.
+// Multi-page form grids (e.g. CFO Building Details) must not use this cap.
 const MAX_PAGES = 2;
+
+function htmlWantsA3Page(html: string): boolean {
+  return /\bpage-a3\b/i.test(html) || /@page\b[^}]*\bsize\s*:\s*A3\b/i.test(html);
+}
+
+function htmlWantsLandscapePage(html: string): boolean {
+  return (
+    /\bpage-landscape\b/i.test(html) ||
+    /@page\b[^}]*\blandscape\b/i.test(html)
+  );
+}
+
+function htmlIsMultiPageFormSheet(html: string): boolean {
+  return /\bform-grid\b/i.test(html) || htmlWantsLandscapePage(html);
+}
 
 // Render host at full A4 width so template backgrounds sized as `210mm 297mm`
 // align to one physical page. Content margins are still applied during
 // PDF composition (`xOffsetPt` / `marginTopPt` / `marginBottomPt`).
 const HOST_WIDTH_PX = Math.round(A4_PAGE_WIDTH_PT * (96 / 72));
+const HOST_WIDTH_LANDSCAPE_PX = Math.round(A4_PAGE_HEIGHT_PT * (96 / 72));
 
 /**
  * Mounts a hidden host in the main document with the parsed Word HTML's
@@ -1296,6 +1338,11 @@ const HOST_WIDTH_PX = Math.round(A4_PAGE_WIDTH_PT * (96 / 72));
  */
 function mountHtmlIntoHiddenHost(html: string): HTMLDivElement {
   const parsed = new DOMParser().parseFromString(html, "text/html");
+  const a3Host = htmlWantsA3Page(html);
+  const landscapeHost = !a3Host && htmlWantsLandscapePage(html);
+  // A3 / A4-landscape width 297mm ≈ 841.89pt; A4 portrait width 210mm ≈ 595.28pt.
+  const hostWidthPx =
+    a3Host || landscapeHost ? HOST_WIDTH_LANDSCAPE_PX : HOST_WIDTH_PX;
 
   const host = document.createElement("div");
   host.className = "pdf-host-root";
@@ -1303,7 +1350,7 @@ function mountHtmlIntoHiddenHost(html: string): HTMLDivElement {
   host.style.position = "absolute";
   host.style.left = "-10000px";
   host.style.top = "0";
-  host.style.width = `${HOST_WIDTH_PX}px`;
+  host.style.width = `${hostWidthPx}px`;
   host.style.boxSizing = "border-box";
   host.style.padding = "0";
   // Do not set `background` here: templates put the letterhead on `body` which
@@ -1376,6 +1423,10 @@ type RasterizeDomOptions = {
    * Higher canvas scale + higher JPEG quality + slower PDF image compression.
    */
   highFidelity?: boolean;
+  /** A4 landscape pages (Building Details Form / Word CFO). */
+  landscape?: boolean;
+  /** Skip the appointment-letter 2-page shrink cap (multi-page form sheets). */
+  allowNaturalPageCount?: boolean;
 };
 
 type RasterPdfMetrics = {
@@ -1408,29 +1459,39 @@ function computeRasterPdfMetrics(
 async function composePdfFromRasterCanvas(
   canvas: HTMLCanvasElement,
   templateType: TemplateType | undefined,
-  metrics: RasterPdfMetrics
+  metrics: RasterPdfMetrics,
+  composeOpts?: { landscape?: boolean; allowNaturalPageCount?: boolean }
 ): Promise<Blob> {
   const { JsPdfCtor } = await loadPdfDeps();
-  const captureScale = metrics.captureScale;
   const jpegQuality = metrics.jpegQuality;
   const imageCompression = metrics.imageCompression;
-  const pdf = new JsPdfCtor({ unit: "pt", format: "a4", orientation: "portrait" });
+  const landscape = Boolean(composeOpts?.landscape);
+  const pageWidthPt = landscape ? A4_PAGE_HEIGHT_PT : A4_PAGE_WIDTH_PT;
+  const pageHeightPt = landscape ? A4_PAGE_WIDTH_PT : A4_PAGE_HEIGHT_PT;
+  const pdf = new JsPdfCtor({
+    unit: "pt",
+    format: "a4",
+    orientation: landscape ? "landscape" : "portrait",
+  });
   const marginTopPt = PDF_MARGIN_TOP_PT;
   const marginBottomPt = PDF_MARGIN_BOTTOM_PT;
-  const contentWidthPt = PDF_CONTENT_WIDTH_PT;
-  const contentHeightPt = A4_PAGE_HEIGHT_PT - marginTopPt - marginBottomPt;
+  const contentWidthPt = pageWidthPt - PDF_MARGIN_SIDE_PT * 2;
+  const contentHeightPt = pageHeightPt - marginTopPt - marginBottomPt;
 
   const naturalPxPerPt = canvas.width / contentWidthPt;
   const naturalContentHeightPt = canvas.height / naturalPxPerPt;
   const naturalPages = Math.ceil(naturalContentHeightPt / contentHeightPt);
 
   const fitScale =
-    naturalPages > MAX_PAGES ? (MAX_PAGES * contentHeightPt) / naturalContentHeightPt : 1;
+    !composeOpts?.allowNaturalPageCount && naturalPages > MAX_PAGES
+      ? (MAX_PAGES * contentHeightPt) / naturalContentHeightPt
+      : 1;
 
   const effectiveContentWidthPt = contentWidthPt * fitScale;
   const effectivePxPerPt = canvas.width / effectiveContentWidthPt;
   const pageContentCanvasHeightPx = Math.floor(contentHeightPt * effectivePxPerPt);
-  const xOffsetPt = PDF_MARGIN_SIDE_PT + (PDF_CONTENT_WIDTH_PT - effectiveContentWidthPt) / 2;
+  const xOffsetPt =
+    PDF_MARGIN_SIDE_PT + (contentWidthPt - effectiveContentWidthPt) / 2;
 
   let consumed = 0;
   let pageIndex = 0;
@@ -1462,11 +1523,11 @@ async function composePdfFromRasterCanvas(
   }
 
   const totalPages = pdf.getNumberOfPages();
-  const footerY = A4_PAGE_HEIGHT_PT - 26;
+  const footerY = pageHeightPt - 26;
   pdf.setFont("helvetica", "normal");
   pdf.setFontSize(9);
   pdf.setTextColor(80, 80, 80);
-  const footerX = A4_PAGE_WIDTH_PT / 2;
+  const footerX = pageWidthPt / 2;
   for (let i = 1; i <= totalPages; i++) {
     pdf.setPage(i);
     pdf.text(`Page ${i} of ${totalPages}`, footerX, footerY, {
@@ -1526,7 +1587,10 @@ async function rasterizeDomRootToPdfBlob(
       : {}),
   } as Parameters<typeof html2canvas>[1]);
 
-  return composePdfFromRasterCanvas(canvas, templateType, metrics);
+  return composePdfFromRasterCanvas(canvas, templateType, metrics, {
+    landscape: Boolean(options?.landscape),
+    allowNaturalPageCount: Boolean(options?.allowNaturalPageCount),
+  });
 }
 
 /**
@@ -1552,11 +1616,17 @@ async function convertHtmlToPdfBlobInBrowser(
   }
 
   const host = mountHtmlIntoHiddenHost(html);
+  const landscape = htmlWantsLandscapePage(html) || htmlWantsA3Page(html);
+  const allowNaturalPageCount = htmlIsMultiPageFormSheet(html);
+  const windowWidthPx =
+    landscape || htmlWantsA3Page(html) ? HOST_WIDTH_LANDSCAPE_PX : HOST_WIDTH_PX;
 
   try {
     return await rasterizeDomRootToPdfBlob(host, templateType, {
-      windowWidthPx: HOST_WIDTH_PX,
+      windowWidthPx,
       highFidelity: Boolean(opts?.highFidelity),
+      landscape: htmlWantsLandscapePage(html),
+      allowNaturalPageCount,
     });
   } finally {
     host.remove();
@@ -1605,6 +1675,32 @@ function buildPagedPreviewStartScript(
   var LETTERHEAD_URL = '${lh}';
   var PAGE_NUM_PAD = '${pageNumPad}';
   var LETTERHEAD_BG_SIZE = '${bgSize}';
+  /* Left-pane Sr accordion asks this iframe to scroll to that row. */
+  if (!window.__appSrScrollBound) {
+    window.__appSrScrollBound = true;
+    window.addEventListener("message", function (event) {
+      if (!event.data || event.data.type !== "app-scroll-to-sr") return;
+      var srNo = Number(event.data.srNo);
+      if (!srNo) return;
+      var root = document.querySelector(".pagedjs_pages") || document;
+      var el = root.querySelector('[data-sr-no="' + srNo + '"]');
+      if (!el) {
+        var cells = root.querySelectorAll("td.sr");
+        for (var i = 0; i < cells.length; i++) {
+          var n = parseInt(String(cells[i].textContent || "").replace(/\\s+/g, ""), 10);
+          if (n === srNo) { el = cells[i]; break; }
+        }
+      }
+      if (!el) return;
+      try {
+        el.scrollIntoView({ behavior: "smooth", block: "start", inline: "nearest" });
+      } catch (err) {
+        var page = el.closest ? el.closest(".pagedjs_page") : null;
+        var y = page ? page.offsetTop : el.offsetTop;
+        window.scrollTo(0, Math.max(0, y - 12));
+      }
+    });
+  }
   function injectLetterheadFooterFixCss() {
     // Paged.js replaces/strips our head styles after layout — re-apply footer rules here.
     var style = document.getElementById("app-letterhead-footer-fix");
@@ -2090,6 +2186,10 @@ function injectPaginatedStyles(
 ): string {
   const showLetterhead = opts?.showLetterhead !== false;
   html = prependFloatingSavedPdfQrIntoLetterRoot(html);
+  /** Capture page size before shared `@page` rules are stripped. */
+  const wantsA3Page = htmlWantsA3Page(html);
+  const wantsLandscapePage = htmlWantsLandscapePage(html);
+  const isFormGridSheet = /\bform-grid\b/i.test(html);
   html = neutralizeSharedAtPageRules(html);
   const metaHtml = htmlMarkupForLayoutDetection(html);
   const letterheadUrl = showLetterhead
@@ -2098,6 +2198,11 @@ function injectPaginatedStyles(
   const letterheadCssUrl = letterheadUrl ? escapeCssUrlValue(letterheadUrl) : "";
   /** Paint background-image only when the assigned party has a URL. */
   const hasLetterheadPaint = Boolean(letterheadCssUrl);
+  const pageSizeCss = wantsA3Page
+    ? "A3"
+    : wantsLandscapePage
+      ? "A4 landscape"
+      : "A4";
   /**
    * Catalog `show_letterhead` → always reserve logo/footer clearance (blank band
    * when URL missing). Never fall back to another party’s image.
@@ -2139,8 +2244,15 @@ function injectPaginatedStyles(
      Too little → content sits on the logo; too much → empty band. Tuned once for
      appointment/acceptance/letterheaded forms — not per-application.
      show_letterhead with no URL still reserves this band (blank). */
+  /* CFO Building Details Word margins: top 14mm / right 17mm / bottom 16mm / left 11mm. */
+  const formGridMarginTop = "14mm";
+  const formGridMarginBottom = "16mm";
+  const formGridMarginLeft = "11mm";
+  const formGridMarginRight = "17mm";
   const pageMarginTopFirst = !reserveLetterheadChrome
-    ? "18pt"
+    ? isFormGridSheet
+      ? formGridMarginTop
+      : "18pt"
     : useArchitectLayout
       ? "96pt"
       : letterLayout
@@ -2150,14 +2262,18 @@ function injectPaginatedStyles(
     ? "36pt"
     : letterLayout
       ? "48pt"
-      : "18pt";
+      : isFormGridSheet
+        ? formGridMarginTop
+        : "18pt";
   /* Bottom margin must clear letterhead footer (+ page-# strip under it).
      Acceptance / owner letterheads often have a tall gold+address+contact band —
      never shrink below that clearance (overlapping the footer is worse than page 2).
      Authority appointments stay short (one-line footer).
      show_letterhead with no URL still reserves footer clearance. */
   const pageMarginBottom = !reserveLetterheadChrome
-    ? "24pt"
+    ? isFormGridSheet
+      ? formGridMarginBottom
+      : "24pt"
     : isAcceptanceLetter
       ? "120pt"
       : isAuthorityAppointmentLetter
@@ -2184,25 +2300,30 @@ function injectPaginatedStyles(
   /* Letterhead clearance owns top inset — no second content pad (would double the gap). */
   const contentPaddingTop = useLetterheadFirstPageClearance
     ? "0pt"
-    : !reserveLetterheadChrome
-      ? "12pt"
-      : useArchitectLayout
-        ? "48pt"
-        : letterLayout
+    : isFormGridSheet && !reserveLetterheadChrome
+      ? "0"
+      : !reserveLetterheadChrome
+        ? "12pt"
+        : useArchitectLayout
           ? "48pt"
-          : "12pt";
-  /* Modest bottom content pad — page margin owns letterhead-footer clearance. */
-  const contentPaddingBottom = isAcceptanceLetter
-    ? "12pt"
-    : isAuthorityAppointmentLetter
-      ? "10pt"
-      : useArchitectLayout
-        ? "8pt"
-        : letterLayout
-          ? "24pt"
-          : isLetterheadedForm
-            ? "2pt"
+          : letterLayout
+            ? "48pt"
             : "12pt";
+  /* Modest bottom content pad — page margin owns letterhead-footer clearance. */
+  const contentPaddingBottom =
+    isFormGridSheet && !reserveLetterheadChrome
+      ? "0"
+      : isAcceptanceLetter
+        ? "12pt"
+        : isAuthorityAppointmentLetter
+          ? "10pt"
+          : useArchitectLayout
+            ? "8pt"
+            : letterLayout
+              ? "24pt"
+              : isLetterheadedForm
+                ? "2pt"
+                : "12pt";
   /*
    * Clear scanned letterhead logo + firm name above first content.
    * Letterhead JPEG is stretched to the page, so the brand mark often occupies the
@@ -2213,10 +2334,38 @@ function injectPaginatedStyles(
   const effectivePageMarginTopFirst = useLetterheadFirstPageClearance
     ? "115pt"
     : pageMarginTopFirst;
-  const pageMarginLeft = useArchitectLayout ? "36pt" : letterLayout ? "56pt" : "18pt";
-  const pageMarginRight = useArchitectLayout ? "30pt" : letterLayout ? "42pt" : "18pt";
-  const contentPaddingLeft = useArchitectLayout ? "36pt" : letterLayout ? "56pt" : "18pt";
-  const contentPaddingRight = useArchitectLayout ? "30pt" : letterLayout ? "42pt" : "18pt";
+  const pageMarginLeft =
+    isFormGridSheet && !reserveLetterheadChrome
+      ? formGridMarginLeft
+      : useArchitectLayout
+        ? "36pt"
+        : letterLayout
+          ? "56pt"
+          : "18pt";
+  const pageMarginRight =
+    isFormGridSheet && !reserveLetterheadChrome
+      ? formGridMarginRight
+      : useArchitectLayout
+        ? "30pt"
+        : letterLayout
+          ? "42pt"
+          : "18pt";
+  const contentPaddingLeft =
+    isFormGridSheet && !reserveLetterheadChrome
+      ? "0"
+      : useArchitectLayout
+        ? "36pt"
+        : letterLayout
+          ? "56pt"
+          : "18pt";
+  const contentPaddingRight =
+    isFormGridSheet && !reserveLetterheadChrome
+      ? "0"
+      : useArchitectLayout
+        ? "30pt"
+        : letterLayout
+          ? "42pt"
+          : "18pt";
 
   const acceptanceLetterBodyPagedCss =
     metaHtml.includes("eeb-tab-line") || metaHtml.includes("acceptance-letter-body")
@@ -2349,6 +2498,12 @@ function injectPaginatedStyles(
     margin: 0 0 2pt 0 !important;
   }
   .pagedjs_page_content .letter-header .address-qr-date-row > td {
+    vertical-align: top !important;
+  }
+  .pagedjs_page_content .letter-header .date-cell,
+  .pagedjs_page_content .letter-header .date-cell.right {
+    text-align: right !important;
+    white-space: nowrap !important;
     vertical-align: top !important;
   }
   .pagedjs_page_content .letter-header .to-content p,
@@ -2488,7 +2643,7 @@ function injectPaginatedStyles(
      Reserve top/footer zones so flowing content does not overlap the printed
      letterhead branding/footer and naturally continues on page 2. */
   @page {
-    size: A4;
+    size: ${pageSizeCss};
     margin: ${pageMarginTop} ${pageMarginRight} ${pageMarginBottom} ${pageMarginLeft};
     @bottom-center {
       content: "Page " counter(page) " of " counter(pages);
@@ -2504,7 +2659,7 @@ function injectPaginatedStyles(
     margin: ${effectivePageMarginTopFirst} ${pageMarginRight} ${pageMarginBottom} ${pageMarginLeft};
   }
   @page WordSection1 {
-    size: A4;
+    size: ${pageSizeCss};
     margin: ${pageMarginTop} ${pageMarginRight} ${pageMarginBottom} ${pageMarginLeft};
     @bottom-center {
       content: "Page " counter(page) " of " counter(pages);
@@ -3096,6 +3251,70 @@ function injectPaginatedStyles(
   /* Owner Personal ID: left-align keys (global meta/label-value stays right). */
   .pagedjs_page_content .keys-left .field-label {
     text-align: left !important;
+  }
+  ${
+    isFormGridSheet
+      ? `
+  /* CFO / particulars grid: match Word A4 landscape (Arial 10pt, natural flow). */
+  .pagedjs_page_content .form-grid,
+  .pagedjs_page_content .form-grid * {
+    font-family: Arial, Helvetica, sans-serif !important;
+  }
+  .pagedjs_page_content,
+  .pagedjs_page_content .page,
+  .pagedjs_page_content main.page,
+  .pagedjs_page_content main.page.form-grid {
+    font-size: 10pt !important;
+    line-height: 1.15 !important;
+  }
+  .pagedjs_page_content .form-grid .form-title {
+    margin: 0 0 8px !important;
+    font-size: 11pt !important;
+    line-height: 1.25 !important;
+  }
+  .pagedjs_page_content .form-grid .grid {
+    margin: 0 !important;
+  }
+  .pagedjs_page_content .form-grid .grid thead {
+    display: table-header-group !important;
+  }
+  .pagedjs_page_content .form-grid .grid tr {
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+  }
+  .pagedjs_page_content .form-grid .grid th,
+  .pagedjs_page_content .form-grid .grid td {
+    padding: 5px 6px !important;
+    font-size: 10pt !important;
+    line-height: 1.15 !important;
+  }
+  .pagedjs_page_content .form-grid .grid .part {
+    width: 27% !important;
+  }
+  .pagedjs_page_content .form-grid .grid .ref {
+    width: 20% !important;
+  }
+  .pagedjs_page_content .form-grid .grid .fill {
+    width: 28% !important;
+  }
+  .pagedjs_page_content .form-grid .grid .rem {
+    width: 20% !important;
+  }
+  .pagedjs_page_content .form-grid .note {
+    font-size: 9pt !important;
+    line-height: 1.15 !important;
+  }
+  .pagedjs_page_content .form-grid .closing,
+  .pagedjs_page_content .form-grid .sig {
+    margin-top: 10px !important;
+  }
+  .pagedjs_page_content .form-grid .closing > p,
+  .pagedjs_page_content .form-grid .sig > p {
+    font-size: 10pt !important;
+    line-height: 1.35 !important;
+  }
+  `
+      : ""
   }`
   }
 
@@ -3608,6 +3827,57 @@ export async function fetchApplicationPreviewHtmlRaw(
     if (appointmentDate) {
       formValues["{{APPOINTMENT_DATE}}"] = appointmentDate;
       formValues.appointment_date = appointmentDate;
+    }
+  }
+  // {{HEIGHT_OF_BUILDING}} / {{BUILDING_HEIGHT}} = Building Details → Height (meters).
+  {
+    let bd = source?.projectData?.building_details as
+      | Record<string, unknown>
+      | null
+      | undefined;
+    let height = String(bd?.height ?? "").trim();
+    // Last resort: load height by project id when preview source omitted building_details.
+    if (!height && source?.projectId?.trim()) {
+      try {
+        const { supabase } = await import("@/app/utils/supabase");
+        const { data: bdRow } = await supabase
+          .from("projects")
+          .select("building_details")
+          .eq("id", source.projectId.trim())
+          .maybeSingle();
+        bd = (bdRow?.building_details as Record<string, unknown> | null) ?? null;
+        height = String(bd?.height ?? "").trim();
+        if (bd && source.projectData) {
+          source.projectData.building_details = bd as NonNullable<
+            ApplicationPreviewSource["projectData"]
+          >["building_details"];
+        }
+      } catch {
+        // Preview still renders; height token may stay blank if fetch fails.
+      }
+    }
+    if (height) {
+      formValues["{{HEIGHT_OF_BUILDING}}"] = height;
+      formValues.height_of_building = height;
+      formValues["{{BUILDING_HEIGHT}}"] = height;
+      formValues.building_height = height;
+    }
+  }
+  // Fire CFO — Architect email / telephone (roster or session consultant contact).
+  {
+    if (!(formValues["{{FIRE_ARCH_EMAIL}}"] || "").trim()) {
+      const email = (source?.consultantEmail || "").trim();
+      if (email) {
+        formValues["{{FIRE_ARCH_EMAIL}}"] = email;
+        formValues.fire_arch_email = email;
+      }
+    }
+    if (!(formValues["{{FIRE_ARCH_TEL_NO}}"] || "").trim()) {
+      const tel = (source?.consultantMobile || "").trim();
+      if (tel) {
+        formValues["{{FIRE_ARCH_TEL_NO}}"] = tel;
+        formValues.fire_arch_tel_no = tel;
+      }
     }
   }
   // Architect OR L.S. from roster — role/reg for labeled C.C. / signer blocks.
