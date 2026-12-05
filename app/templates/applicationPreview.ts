@@ -162,6 +162,8 @@ export type ApplicationPreviewSource = {
       buildingType?: string;
       fsiBuiltUpArea?: string | number;
       grossConstructionArea?: string | number;
+      grossPlotAreaResidential?: string | number;
+      grossPlotAreaCommercial?: string | number;
       [key: string]: unknown;
     } | null;
     applicant_details?: {

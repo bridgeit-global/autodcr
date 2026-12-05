@@ -25,6 +25,8 @@ export type OwnerProjectSelectRow = {
     height?: string | number;
     fsiBuiltUpArea?: string | number;
     grossConstructionArea?: string | number;
+    grossPlotAreaResidential?: string | number;
+    grossPlotAreaCommercial?: string | number;
   } | null;
   applicant_details?: unknown;
 };

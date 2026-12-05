@@ -177,6 +177,8 @@ type PreviewProjectData = {
     buildingType?: string;
     fsiBuiltUpArea?: string | number;
     grossConstructionArea?: string | number;
+    grossPlotAreaResidential?: string | number;
+    grossPlotAreaCommercial?: string | number;
   } | null;
   applicant_details?: {
     applicants?: Array<{
