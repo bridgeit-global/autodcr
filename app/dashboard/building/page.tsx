@@ -48,8 +48,24 @@ const areBuildingFormsEqual = (a: BuildingFormData, b: BuildingFormData) =>
 const normalizeBuildingType = (raw: string): string =>
   raw === "Mixed Use" ? RESIDENTIAL_COMMERCIAL_TYPE : raw;
 
+const sumResidentialCommercialFsi = (residential: string, commercial: string): string => {
+  const r = parseFloat(residential || "");
+  const c = parseFloat(commercial || "");
+  if (Number.isNaN(r) && Number.isNaN(c)) return "";
+  const sum = (Number.isNaN(r) ? 0 : r) + (Number.isNaN(c) ? 0 : c);
+  return String(Math.round(sum * 100) / 100);
+};
+
 const forSave = (data: BuildingFormData): BuildingFormData => {
-  if (data.buildingType === RESIDENTIAL_COMMERCIAL_TYPE) return data;
+  if (data.buildingType === RESIDENTIAL_COMMERCIAL_TYPE) {
+    return {
+      ...data,
+      fsiBuiltUpArea: sumResidentialCommercialFsi(
+        data.grossPlotAreaResidential,
+        data.grossPlotAreaCommercial
+      ),
+    };
+  }
   return {
     ...data,
     grossPlotAreaResidential: "",
@@ -112,7 +128,27 @@ export default function BuildingDetailsPage() {
   const buildingType = watch("buildingType");
   const fsiBuiltUpArea = watch("fsiBuiltUpArea");
   const grossConstructionArea = watch("grossConstructionArea");
+  const grossPlotAreaResidential = watch("grossPlotAreaResidential");
+  const grossPlotAreaCommercial = watch("grossPlotAreaCommercial");
   const isResidentialCommercial = buildingType === RESIDENTIAL_COMMERCIAL_TYPE;
+
+  // Residential + Commercial: FSI Built-up Area = Residential + Commercial
+  useEffect(() => {
+    if (!isResidentialCommercial || isReadOnlyMode) return;
+    const next = sumResidentialCommercialFsi(
+      grossPlotAreaResidential,
+      grossPlotAreaCommercial
+    );
+    if (next === (fsiBuiltUpArea || "")) return;
+    setValue("fsiBuiltUpArea", next, { shouldValidate: true, shouldDirty: true });
+  }, [
+    isResidentialCommercial,
+    isReadOnlyMode,
+    grossPlotAreaResidential,
+    grossPlotAreaCommercial,
+    fsiBuiltUpArea,
+    setValue,
+  ]);
 
   const inputClasses =
     "h-11 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-colors hover:border-gray-300 focus:border-brand-blue focus:bg-white focus:ring-2 focus:ring-brand-blue/20 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500";
@@ -292,6 +328,7 @@ export default function BuildingDetailsPage() {
               <input
                 type="number"
                 step="0.01"
+                readOnly={isResidentialCommercial}
                 {...register("fsiBuiltUpArea", {
                   required: "FSI built-up area is required",
                   validate: (value) => {
@@ -303,8 +340,12 @@ export default function BuildingDetailsPage() {
                     return true;
                   },
                 })}
-                className={inputClasses}
-                placeholder="Enter FSI built-up area"
+                className={`${inputClasses}${isResidentialCommercial ? " bg-gray-100" : ""}`}
+                placeholder={
+                  isResidentialCommercial
+                    ? "Residential + Commercial"
+                    : "Enter FSI built-up area"
+                }
               />
               {errors.fsiBuiltUpArea && (
                 <p className={errorClasses}>{errors.fsiBuiltUpArea.message}</p>
