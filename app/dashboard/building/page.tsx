@@ -10,20 +10,33 @@ import { useDashboardAlertModal } from "@/app/dashboard/context/DashboardAlertMo
 import { useSectionSaveSlot } from "@/app/dashboard/context/SectionSaveSlotContext";
 import CustomSelect from "@/app/components/CustomSelect";
 
+const RESIDENTIAL_COMMERCIAL_TYPE = "Residential + Commercial";
+
 type BuildingFormData = {
   buildingType: string;
   height: string;
   fsiBuiltUpArea: string;
   grossConstructionArea: string;
+  grossPlotAreaResidential: string;
+  grossPlotAreaCommercial: string;
 };
 
 const BUILDING_TYPES = [
   "Residential",
   "Commercial",
-  "Mixed Use",
+  RESIDENTIAL_COMMERCIAL_TYPE,
   "Institutional",
   "Industrial",
 ];
+
+const EMPTY_BUILDING_FORM: BuildingFormData = {
+  buildingType: "",
+  height: "",
+  fsiBuiltUpArea: "",
+  grossConstructionArea: "",
+  grossPlotAreaResidential: "",
+  grossPlotAreaCommercial: "",
+};
 
 const SAVED_BUILDING_SNAPSHOT_KEY = "saved-building-details-snapshot";
 const UNSAVED_BUILDING_FLAG_KEY = "unsaved-building-details";
@@ -31,6 +44,18 @@ const BASELINE_BUILDING_SNAPSHOT_KEY = "baseline-building-details-snapshot";
 
 const areBuildingFormsEqual = (a: BuildingFormData, b: BuildingFormData) =>
   JSON.stringify(a) === JSON.stringify(b);
+
+const normalizeBuildingType = (raw: string): string =>
+  raw === "Mixed Use" ? RESIDENTIAL_COMMERCIAL_TYPE : raw;
+
+const forSave = (data: BuildingFormData): BuildingFormData => {
+  if (data.buildingType === RESIDENTIAL_COMMERCIAL_TYPE) return data;
+  return {
+    ...data,
+    grossPlotAreaResidential: "",
+    grossPlotAreaCommercial: "",
+  };
+};
 
 export default function BuildingDetailsPage() {
   const searchParams = useSearchParams();
@@ -49,12 +74,7 @@ export default function BuildingDetailsPage() {
     reset,
     setValue,
   } = useForm<BuildingFormData>({
-    defaultValues: loadDraft<BuildingFormData>("draft-building-details-form", {
-      buildingType: "",
-      height: "",
-      fsiBuiltUpArea: "",
-      grossConstructionArea: "",
-    }),
+    defaultValues: loadDraft<BuildingFormData>("draft-building-details-form", EMPTY_BUILDING_FORM),
     mode: "onChange", // Enable validation on change
   });
 
@@ -65,10 +85,12 @@ export default function BuildingDetailsPage() {
       const bd = buildingDetails as Record<string, unknown>;
       const s = (v: unknown): string => (typeof v === "string" ? v : "");
       const formData: BuildingFormData = {
-        buildingType: s(bd.buildingType),
+        buildingType: normalizeBuildingType(s(bd.buildingType)),
         height: s(bd.height),
         fsiBuiltUpArea: s(bd.fsiBuiltUpArea),
         grossConstructionArea: s(bd.grossConstructionArea),
+        grossPlotAreaResidential: s(bd.grossPlotAreaResidential),
+        grossPlotAreaCommercial: s(bd.grossPlotAreaCommercial),
       };
       reset(formData);
       saveDraft("draft-building-details-form", formData);
@@ -87,8 +109,10 @@ export default function BuildingDetailsPage() {
   }, [isEditMode, projectData, isLoading, reset]);
 
   // Watch both area fields for cross-validation
+  const buildingType = watch("buildingType");
   const fsiBuiltUpArea = watch("fsiBuiltUpArea");
   const grossConstructionArea = watch("grossConstructionArea");
+  const isResidentialCommercial = buildingType === RESIDENTIAL_COMMERCIAL_TYPE;
 
   const inputClasses =
     "h-11 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-colors hover:border-gray-300 focus:border-brand-blue focus:bg-white focus:ring-2 focus:ring-brand-blue/20 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500";
@@ -98,6 +122,7 @@ export default function BuildingDetailsPage() {
 
   const onSubmit = async (data: BuildingFormData) => {
     if (isReadOnlyMode) return;
+    const payload = forSave(data);
     try {
       const isDraft = projectData?.status === "draft";
       if (isEditMode && projectData?.id && !isDraft) {
@@ -123,7 +148,7 @@ export default function BuildingDetailsPage() {
           headers,
           body: JSON.stringify({
             user_id: userId,
-            building_details: data,
+            building_details: payload,
           }),
         });
 
@@ -137,16 +162,17 @@ export default function BuildingDetailsPage() {
           message: "Building details updated successfully!",
         });
       } else {
-        console.log("Building Details:", data);
+        console.log("Building Details:", payload);
         showAlert({
           title: "Building details",
           message: "Building details saved successfully!",
         });
       }
-      saveDraft("draft-building-details-form", data);
+      reset(payload);
+      saveDraft("draft-building-details-form", payload);
       markPageSaved("saved-building-details");
-      saveDraft(SAVED_BUILDING_SNAPSHOT_KEY, data);
-      saveDraft(BASELINE_BUILDING_SNAPSHOT_KEY, data);
+      saveDraft(SAVED_BUILDING_SNAPSHOT_KEY, payload);
+      saveDraft(BASELINE_BUILDING_SNAPSHOT_KEY, payload);
       saveDraft("dirty-building-details", false);
       saveDraft(UNSAVED_BUILDING_FLAG_KEY, false);
       setIsSaved(true);
@@ -177,12 +203,7 @@ export default function BuildingDetailsPage() {
   }, [watch]);
 
   useEffect(() => {
-    const initialDraft = loadDraft<BuildingFormData>("draft-building-details-form", {
-      buildingType: "",
-      height: "",
-      fsiBuiltUpArea: "",
-      grossConstructionArea: "",
-    });
+    const initialDraft = loadDraft<BuildingFormData>("draft-building-details-form", EMPTY_BUILDING_FORM);
     const savedSnapshot = loadDraft<BuildingFormData | null>(SAVED_BUILDING_SNAPSHOT_KEY, null);
     const hasSavedFlag = isPageSaved("saved-building-details");
     const currentlySaved =
@@ -239,7 +260,13 @@ export default function BuildingDetailsPage() {
               />
               <CustomSelect
                 value={watch("buildingType") || ""}
-                onChange={(val) => setValue("buildingType", val, { shouldValidate: true })}
+                onChange={(val) => {
+                  setValue("buildingType", val, { shouldValidate: true, shouldDirty: true });
+                  if (val !== RESIDENTIAL_COMMERCIAL_TYPE) {
+                    setValue("grossPlotAreaResidential", "", { shouldValidate: true, shouldDirty: true });
+                    setValue("grossPlotAreaCommercial", "", { shouldValidate: true, shouldDirty: true });
+                  }
+                }}
                 options={BUILDING_TYPES.map((type) => ({ value: type, label: type }))}
                 placeholder="Select type"
               />
@@ -307,6 +334,64 @@ export default function BuildingDetailsPage() {
                 <p className={errorClasses}>{errors.grossConstructionArea.message}</p>
               )}
             </div>
+
+            {isResidentialCommercial && (
+              <>
+                <div>
+                  <label className={labelClasses}>
+                    Residential (sq. m) {requiredMark}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    {...register("grossPlotAreaResidential", {
+                      validate: (value) => {
+                        if (!isResidentialCommercial) return true;
+                        if (!value || !String(value).trim()) {
+                          return "Gross plot area for residential is required";
+                        }
+                        if (!(parseFloat(value) > 0)) {
+                          return "Enter a value greater than 0";
+                        }
+                        return true;
+                      },
+                    })}
+                    className={inputClasses}
+                    placeholder="Enter residential gross plot area"
+                  />
+                  {errors.grossPlotAreaResidential && (
+                    <p className={errorClasses}>{errors.grossPlotAreaResidential.message}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label className={labelClasses}>
+                    Commercial (sq. m) {requiredMark}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    {...register("grossPlotAreaCommercial", {
+                      validate: (value) => {
+                        if (!isResidentialCommercial) return true;
+                        if (!value || !String(value).trim()) {
+                          return "Gross plot area for commercial is required";
+                        }
+                        if (!(parseFloat(value) > 0)) {
+                          return "Enter a value greater than 0";
+                        }
+                        return true;
+                      },
+                    })}
+                    className={inputClasses}
+                    placeholder="Enter commercial gross plot area"
+                  />
+                  {errors.grossPlotAreaCommercial && (
+                    <p className={errorClasses}>{errors.grossPlotAreaCommercial.message}</p>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </fieldset>
       </form>

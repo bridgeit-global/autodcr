@@ -312,6 +312,8 @@ export function useProjectSectionNavigation() {
         height: String(live.height ?? ""),
         fsiBuiltUpArea: String(live.fsiBuiltUpArea ?? ""),
         grossConstructionArea: String(live.grossConstructionArea ?? ""),
+        grossPlotAreaResidential: String(live.grossPlotAreaResidential ?? ""),
+        grossPlotAreaCommercial: String(live.grossPlotAreaCommercial ?? ""),
       };
 
       const hasSavedFlag = isPageSaved("saved-building-details");
@@ -322,12 +324,16 @@ export function useProjectSectionNavigation() {
         height: String((savedSnapshot as Record<string, unknown> | null)?.height ?? (baseline as Record<string, unknown> | null)?.height ?? ""),
         fsiBuiltUpArea: String((savedSnapshot as Record<string, unknown> | null)?.fsiBuiltUpArea ?? (baseline as Record<string, unknown> | null)?.fsiBuiltUpArea ?? ""),
         grossConstructionArea: String((savedSnapshot as Record<string, unknown> | null)?.grossConstructionArea ?? (baseline as Record<string, unknown> | null)?.grossConstructionArea ?? ""),
+        grossPlotAreaResidential: String((savedSnapshot as Record<string, unknown> | null)?.grossPlotAreaResidential ?? (baseline as Record<string, unknown> | null)?.grossPlotAreaResidential ?? ""),
+        grossPlotAreaCommercial: String((savedSnapshot as Record<string, unknown> | null)?.grossPlotAreaCommercial ?? (baseline as Record<string, unknown> | null)?.grossPlotAreaCommercial ?? ""),
       };
       const emptyDefaults = {
         buildingType: "",
         height: "",
         fsiBuiltUpArea: "",
         grossConstructionArea: "",
+        grossPlotAreaResidential: "",
+        grossPlotAreaCommercial: "",
       };
 
       if (!hasSavedFlag) {
