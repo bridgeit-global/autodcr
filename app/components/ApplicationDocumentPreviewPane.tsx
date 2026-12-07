@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import dynamic from "next/dynamic";
+import { Loader2 } from "lucide-react";
 import { useHtmlPreviewFrame } from "@/app/components/useHtmlPreviewFrame";
 
 const ApplicationStoredPdfViewer = dynamic(() => import("./ApplicationStoredPdfViewer"), {
@@ -29,6 +30,8 @@ type ApplicationDocumentPreviewPaneProps = {
   loadError?: string | null;
   notice?: string | null;
   scrollParentRef?: RefObject<HTMLElement | null>;
+  /** Click a stamped preview value (`data-letter-token`) → jump to Letter field. */
+  onLetterTokenClick?: (token: string) => void;
 };
 
 function parseSrText(raw: string | null | undefined): number | null {
@@ -87,11 +90,14 @@ const ApplicationDocumentPreviewPane = forwardRef<
     isLoading = false,
     loadError = null,
     notice = null,
+    onLetterTokenClick,
   },
   ref
 ) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const contentScrollRef = useRef<HTMLDivElement | null>(null);
+  const onLetterTokenClickRef = useRef(onLetterTokenClick);
+  onLetterTokenClickRef.current = onLetterTokenClick;
   const showHtml = Boolean(htmlContent) && !fileUrl;
   useHtmlPreviewFrame(iframeRef, htmlContent, showHtml);
 
@@ -188,16 +194,77 @@ const ApplicationDocumentPreviewPane = forwardRef<
         }
       }
     };
-    const onPagedReady = (event: MessageEvent) => {
-      if (event.source !== frame.contentWindow) return;
-      if (event.data?.type !== "paged-preview-ready") return;
-      syncHeight();
+    const onPreviewClick = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const hit = target.closest("[data-letter-token]");
+      if (!hit) return;
+      const bare = (hit.getAttribute("data-letter-token") || "").trim();
+      if (!bare) return;
+      event.preventDefault();
+      const token = bare.startsWith("{{") ? bare : `{{${bare}}}`;
+      onLetterTokenClickRef.current?.(token);
+    };
+    const injectBridgeScript = (doc: Document) => {
+      if (doc.getElementById("app-letter-token-click-bridge")) return;
+      const script = doc.createElement("script");
+      script.id = "app-letter-token-click-bridge";
+      script.text = `(function(){
+  if (window.__appLetterTokenClickBound) return;
+  window.__appLetterTokenClickBound = true;
+  function notify(event){
+    var target = event.target;
+    if (!target || !target.closest) return;
+    var hit = target.closest("[data-letter-token]");
+    if (!hit) return;
+    var bare = String(hit.getAttribute("data-letter-token") || "").trim();
+    if (!bare) return;
+    event.preventDefault();
+    event.stopPropagation();
+    var lb = String.fromCharCode(123, 123);
+    var rb = String.fromCharCode(125, 125);
+    var token = bare.indexOf(lb) === 0 ? bare : lb + bare + rb;
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: "app-letter-token-click", token: token }, "*");
+      }
+    } catch (err) {}
+  }
+  document.addEventListener("click", notify, true);
+  document.addEventListener("pointerdown", notify, true);
+})();`;
+      (doc.head || doc.documentElement).appendChild(script);
+    };
+    const bindTokenClicks = (doc: Document) => {
+      doc.removeEventListener("click", onPreviewClick, true);
+      doc.removeEventListener("pointerdown", onPreviewClick, true);
+      doc.addEventListener("click", onPreviewClick, true);
+      doc.addEventListener("pointerdown", onPreviewClick, true);
+      injectBridgeScript(doc);
+    };
+    const onParentMessage = (event: MessageEvent) => {
+      if (event.data?.type === "paged-preview-ready") {
+        if (event.source !== frame.contentWindow) return;
+        syncHeight();
+        const doc = frame.contentDocument;
+        if (doc) bindTokenClicks(doc);
+        return;
+      }
+      // Injected preview script posts this (survives paged.js better than host-only binds).
+      // Do not require event.source === iframe (blob URLs are flaky across browsers).
+      if (event.data?.type === "app-letter-token-click") {
+        const raw = String(event.data.token || "").trim();
+        if (!raw) return;
+        const token = raw.startsWith("{{") ? raw : `{{${raw}}}`;
+        onLetterTokenClickRef.current?.(token);
+      }
     };
     const onLoad = () => {
       syncHeight();
       observer?.disconnect();
       const doc = frame.contentDocument;
       if (!doc?.documentElement) return;
+      bindTokenClicks(doc);
       observer = new ResizeObserver(() => syncHeight());
       observer.observe(doc.documentElement);
       if (doc.body) observer.observe(doc.body);
@@ -205,14 +272,20 @@ const ApplicationDocumentPreviewPane = forwardRef<
       if (pages) observer.observe(pages);
     };
 
-    window.addEventListener("message", onPagedReady);
+    window.addEventListener("message", onParentMessage);
     frame.addEventListener("load", onLoad);
     if (frame.contentDocument?.readyState === "complete" && frame.src && frame.src !== "about:blank") {
       onLoad();
     }
     return () => {
-      window.removeEventListener("message", onPagedReady);
+      window.removeEventListener("message", onParentMessage);
       frame.removeEventListener("load", onLoad);
+      try {
+        frame.contentDocument?.removeEventListener("click", onPreviewClick, true);
+        frame.contentDocument?.removeEventListener("pointerdown", onPreviewClick, true);
+      } catch {
+        /* iframe torn down */
+      }
       observer?.disconnect();
     };
   }, [showHtml, htmlContent]);
@@ -230,11 +303,7 @@ const ApplicationDocumentPreviewPane = forwardRef<
         ref={contentScrollRef}
         className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
-        {isLoading && !hasContent ? (
-          <div className="flex h-full min-h-48 items-center justify-center text-sm text-gray-500">
-            Loading preview…
-          </div>
-        ) : loadError && !hasContent ? (
+        {loadError && !hasContent ? (
           <div className="flex h-full min-h-48 items-center justify-center px-6 text-center text-sm text-status-danger">
             {loadError}
           </div>
@@ -258,14 +327,20 @@ const ApplicationDocumentPreviewPane = forwardRef<
           />
         ) : fileUrl ? (
           <ApplicationStoredPdfViewer fileUrl={fileUrl} expand />
-        ) : (
+        ) : !isLoading ? (
           <div className="flex h-full min-h-48 items-center justify-center px-6 text-center text-sm text-gray-500">
             Preview will appear here.
           </div>
-        )}
-        {isLoading && hasContent ? (
-          <div className="pointer-events-none absolute right-3 top-3 rounded-full bg-white/95 px-2.5 py-1 text-xs font-medium text-gray-600 shadow-sm ring-1 ring-gray-200">
-            Updating…
+        ) : null}
+        {isLoading ? (
+          <div
+            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-white/70"
+            role="status"
+            aria-live="polite"
+            aria-busy="true"
+          >
+            <Loader2 className="h-6 w-6 animate-spin text-brand-blue" aria-hidden />
+            <p className="text-sm text-gray-600">Loading preview…</p>
           </div>
         ) : null}
         {loadError && hasContent ? (

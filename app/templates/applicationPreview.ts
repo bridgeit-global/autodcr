@@ -1703,6 +1703,35 @@ function buildPagedPreviewStartScript(
       }
     });
   }
+  /* Click a stamped token / filled value → tell parent to focus Letter field. */
+  if (!window.__appLetterTokenClickBound) {
+    window.__appLetterTokenClickBound = true;
+    function __notifyLetterTokenClick(event) {
+      var target = event.target;
+      if (!target || !target.closest) return;
+      var hit = target.closest("[data-letter-token]");
+      if (!hit) return;
+      var bare = String(hit.getAttribute("data-letter-token") || "").trim();
+      if (!bare) return;
+      event.preventDefault();
+      event.stopPropagation();
+      var lb = String.fromCharCode(123, 123);
+      var rb = String.fromCharCode(125, 125);
+      var token = bare.indexOf(lb) === 0 ? bare : lb + bare + rb;
+      try {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage(
+            { type: "app-letter-token-click", token: token },
+            "*"
+          );
+        }
+      } catch (err) {
+        /* ignore */
+      }
+    }
+    document.addEventListener("click", __notifyLetterTokenClick, true);
+    document.addEventListener("pointerdown", __notifyLetterTokenClick, true);
+  }
   function injectLetterheadFooterFixCss() {
     // Paged.js replaces/strips our head styles after layout — re-apply footer rules here.
     var style = document.getElementById("app-letterhead-footer-fix");
@@ -3111,6 +3140,16 @@ function injectPaginatedStyles(
   .pagedjs_page_content .field-value .value-bold {
     font-weight: bold !important;
   }
+  /* Click preview value → focus matching Letter field (data-letter-token). */
+  .pagedjs_page_content [data-letter-token],
+  [data-letter-token] {
+    cursor: pointer !important;
+  }
+  .pagedjs_page_content [data-letter-token]:hover,
+  [data-letter-token]:hover {
+    outline: 1px dashed rgba(37, 99, 235, 0.55) !important;
+    outline-offset: 1px !important;
+  }
   /*
    * Subject/Project/Ref on letterheaded forms — same --letter-lead-col as To.
    */
@@ -3167,6 +3206,14 @@ function injectPaginatedStyles(
     text-align-last: left !important;
     hyphens: none !important;
   }
+  /* Dated / right-aligned date lines (e.g. NOCAS Site Elevation). */
+  .pagedjs_page_content p.right,
+  .pagedjs_page_content .page > p.right,
+  .pagedjs_page_content main.page > p.right {
+    text-align: right !important;
+    text-align-last: right !important;
+    text-justify: auto !important;
+  }
   .pagedjs_page_content .body-indent {
     text-indent: 0.5in !important;
     text-align: justify !important;
@@ -3211,8 +3258,8 @@ function injectPaginatedStyles(
     widows: 1;
   }
   /*
-   * Opt-in densify (main.page.letter-dense): Supervision memos + Architect PAC.
-   * Keep 10pt; lh 1.25 + tight Sub/Ref so CC/Date fit on page 1.
+   * Opt-in densify (main.page.letter-dense): Supervision memos + Architect PAC
+   * + NOCAS Undertaking 1B. Keep 10pt; lh 1.25.
    */
   .pagedjs_page_content .letter-dense,
   .pagedjs_page_content .letter-dense.page,
@@ -3231,6 +3278,12 @@ function injectPaginatedStyles(
   .pagedjs_page_content .letter-dense .meta-table .meta-colon,
   .pagedjs_page_content .letter-dense .meta-table td:last-child,
   .pagedjs_page_content .letter-dense .subject-reference-table td,
+  .pagedjs_page_content .letter-dense .section-head,
+  .pagedjs_page_content .letter-dense .note,
+  .pagedjs_page_content .letter-dense .clause-list li,
+  .pagedjs_page_content .letter-dense .sub-list li,
+  .pagedjs_page_content .letter-dense .form-table th,
+  .pagedjs_page_content .letter-dense .form-table td,
   .pagedjs_page_content .letter-dense .closing > p,
   .pagedjs_page_content .letter-dense .sig > p,
   .pagedjs_page_content .letter-dense .closing .cc p,
@@ -3245,6 +3298,41 @@ function injectPaginatedStyles(
   }
   .pagedjs_page_content .letter-dense .subject-reference-table td {
     padding: 0.15em 0 !important;
+  }
+  .pagedjs_page_content .letter-dense .section-head {
+    margin: 3px 0 1px !important;
+  }
+  .pagedjs_page_content .letter-dense .note {
+    margin: 0 0 2px !important;
+  }
+  .pagedjs_page_content .letter-dense .clause-list,
+  .pagedjs_page_content .letter-dense .sub-list {
+    margin: 1px 0 2px !important;
+  }
+  .pagedjs_page_content .letter-dense .clause-list li,
+  .pagedjs_page_content .letter-dense .sub-list li {
+    margin: 0 0 1px !important;
+  }
+  .pagedjs_page_content .letter-dense .meta-table,
+  .pagedjs_page_content .letter-dense .label-value-table {
+    margin: 0 0 1px !important;
+  }
+  .pagedjs_page_content .letter-dense .meta-table td,
+  .pagedjs_page_content .letter-dense .label-value-table td {
+    padding: 0.08em 0 !important;
+  }
+  .pagedjs_page_content .letter-dense .form-table {
+    margin: 2px 0 4px !important;
+  }
+  .pagedjs_page_content .letter-dense .form-table th,
+  .pagedjs_page_content .letter-dense .form-table td {
+    padding: 2px 4px !important;
+  }
+  .pagedjs_page_content .letter-dense .closing {
+    margin-top: 6px !important;
+  }
+  .pagedjs_page_content .letter-dense .sig-grid {
+    margin-top: 4px !important;
   }
   /* One blank line between Date and C.C. on Supervision memos. */
   .pagedjs_page_content .letter-dense .closing > .cc {
