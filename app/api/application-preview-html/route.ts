@@ -375,12 +375,36 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/**
+ * Stamp clickable anchors for Letter-field jump: `data-letter-token="NOCAS_C_DELAY"`
+ * (bare name — not `{{…}}` — so later value substitution cannot overwrite the attr).
+ */
+function stampLetterTokenAnchorsInHtml(html: string): string {
+  let out = html;
+  out = out.replace(
+    /<span(\s+[^>]*?\bclass=(["'])[^"']*\bvalue-bold\b[^"']*\2[^>]*)>\s*(\{\{([A-Za-z0-9_]+)\}\})\s*<\/span>/gi,
+    (full, attrs: string, _q: string, token: string, bare: string) => {
+      if (/\bdata-letter-token\s*=/i.test(attrs)) return full;
+      return `<span data-letter-token="${bare}"${attrs}>${token}</span>`;
+    }
+  );
+  out = out.replace(/\{\{([A-Za-z0-9_]+)\}\}/g, (token, bare: string, offset: number, whole: string) => {
+    const before = whole.slice(Math.max(0, offset - 160), offset);
+    if (/\bdata-letter-token\s*=\s*["'][A-Za-z0-9_]*$/i.test(before)) return token;
+    if (/\bdata-letter-token\s*=\s*["'][^"']*["'][^>]*>\s*$/i.test(before)) return token;
+    return `<span data-letter-token="${bare}" class="letter-token-hit">${token}</span>`;
+  });
+  return out;
+}
+
 function replaceTemplateTokens(
   html: string,
   fields: Record<string, string | undefined>
 ): string {
   const plotBelongs = plotBelongsToFromPreviewFields(fields);
-  let out = normalizePlotTypeLabelsInTemplateHtml(html, plotBelongs);
+  let out = stampLetterTokenAnchorsInHtml(
+    normalizePlotTypeLabelsInTemplateHtml(html, plotBelongs)
+  );
   // Replace longer tokens first so `$foo` doesn't partially replace `$foo_bar`.
   const entries = Object.entries(fields)
     .filter(([key]) => key !== PLOT_BELONGS_TO_FIELD_KEY)
@@ -405,9 +429,9 @@ function replaceTemplateTokens(
   );
   // Empty letterhead token → `url('')` breaks Chromium/Paged background fetch (blank page).
   out = out.replace(/url\(\s*(['"]?)\s*\1\s*\)/gi, "none");
-  // Keep unreplaced {{TOKEN}} visible (e.g. {{SITE_ADDRESS}}, {{REF_1}}) so missing
-  // catalog values are obvious in preview. {{SAVED_PDF_QR}} is handled later.
-  // Optional remarks slots stay blank when unset (Word sheet leaves Remarks empty).
+  // Keep unreplaced {{TOKEN}} visible so Letter fields (same token as Field label)
+  // match the preview. Optional remarks slots stay blank when unset.
+  // {{SAVED_PDF_QR}} is handled later.
   out = out.replace(/\{\{[A-Z0-9_]+_REMARKS\}\}/g, "");
   // C.C. / prose: collapse "Owner/Developer" to the roster label when resolved.
   const ownerOrDeveloper =

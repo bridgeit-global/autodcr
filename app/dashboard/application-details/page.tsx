@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -120,10 +121,13 @@ import {
   catalogDocumentUsesMirrorTableLetterFields,
   groupCatalogLetterFieldRows,
   groupCatalogMirrorTableFieldRows,
+  groupCatalogTokenGridFieldRows,
   parseCatalogParticularsTableLayout,
+  parseCatalogTokenGridLayouts,
   particularsLabelForLetterFieldRow,
   referenceLabelForLetterFieldRow,
   type CatalogParticularsTableLayout,
+  type CatalogTokenGridLayout,
   fetchApplicationCatalogTypeByTitle,
   fetchCatalogSigningByTitle,
   fetchCatalogTemplateHtmlForFields,
@@ -2321,21 +2325,35 @@ export default function ApplicationDetailsPage() {
   const [detailsFieldRows, setDetailsFieldRows] = useState<CatalogLetterFieldRow[]>([]);
   const [particularsTableLayout, setParticularsTableLayout] =
     useState<CatalogParticularsTableLayout | null>(null);
+  const [tokenGridLayouts, setTokenGridLayouts] = useState<CatalogTokenGridLayout[]>([]);
   const useMirrorTableLetterFields = useMemo(
     () => catalogDocumentUsesMirrorTableLetterFields(particularsTableLayout),
     [particularsTableLayout]
   );
-  const detailsFieldSections = useMemo(
-    () =>
-      useMirrorTableLetterFields && particularsTableLayout
-        ? groupCatalogMirrorTableFieldRows(detailsFieldRows, particularsTableLayout)
-        : groupCatalogLetterFieldRows(detailsFieldRows),
-    [detailsFieldRows, useMirrorTableLetterFields, particularsTableLayout]
-  );
+  const detailsFieldSections = useMemo(() => {
+    if (useMirrorTableLetterFields && particularsTableLayout) {
+      return groupCatalogMirrorTableFieldRows(detailsFieldRows, particularsTableLayout);
+    }
+    if (tokenGridLayouts.length > 0) {
+      return groupCatalogTokenGridFieldRows(detailsFieldRows, tokenGridLayouts);
+    }
+    return groupCatalogLetterFieldRows(detailsFieldRows);
+  }, [
+    detailsFieldRows,
+    useMirrorTableLetterFields,
+    particularsTableLayout,
+    tokenGridLayouts,
+  ]);
   const [openFieldSections, setOpenFieldSections] = useState<Record<string, boolean>>({});
+  /** Preview token click — open accordion then focus after paint. */
+  const [pendingFocusLetterToken, setPendingFocusLetterToken] = useState<string | null>(
+    null
+  );
   useEffect(() => {
     setOpenFieldSections({});
     setParticularsTableLayout(null);
+    setTokenGridLayouts([]);
+    setPendingFocusLetterToken(null);
   }, [selectedCatalogDocumentId]);
   const [detailsFieldsFallbackRows, setDetailsFieldsFallbackRows] = useState<PdfDetailsFieldRow[]>(
     []
@@ -3729,6 +3747,7 @@ export default function ApplicationDetailsPage() {
             variantDoc ? catalogDocumentOptionLabel(variantDoc) : null
           );
           setParticularsTableLayout(parseCatalogParticularsTableLayout(templateHtml));
+          setTokenGridLayouts(parseCatalogTokenGridLayouts(templateHtml));
           setDetailsFieldRows(
             buildCatalogLetterFieldRows(
               docPlaceholders,
@@ -3759,6 +3778,7 @@ export default function ApplicationDetailsPage() {
         if (cancelled) return;
         setDetailsFieldsDocumentLabel(null);
         setParticularsTableLayout(null);
+        setTokenGridLayouts([]);
         setDetailsFieldRows([]);
         setDetailsFieldsFallbackRows(
           buildDetailsFieldRowsForUi(ctx.fieldMapping, ctx.templateType, ctx.previewSource)
@@ -3770,6 +3790,7 @@ export default function ApplicationDetailsPage() {
           setDetailsFieldsError(message);
           setDetailsFieldsDocumentLabel(null);
           setParticularsTableLayout(null);
+          setTokenGridLayouts([]);
           setDetailsFieldRows([]);
           setDetailsFieldsFallbackRows([]);
         }
@@ -3931,6 +3952,102 @@ export default function ApplicationDetailsPage() {
     if (row.legacyToken) patch[row.legacyToken] = nextValue;
     commitLetterFieldOverrides(patch, [{ id: row.id, value: nextValue }]);
   };
+
+  /** Preview click on `{{TOKEN}}` / stamped value → open accordion + focus left input. */
+  const focusLetterFieldFromPreviewToken = useCallback(
+    (rawToken: string) => {
+      const bare = rawToken.replace(/^\{\{|\}\}$/g, "").trim().toUpperCase();
+      if (!bare) return;
+      const token = `{{${bare}}}`;
+      const matchesRow = (row: CatalogLetterFieldRow) => {
+        const rowBare = row.token.replace(/^\{\{|\}\}$/g, "").toUpperCase();
+        const legacyBare = (row.legacyToken || "").replace(/^\{\{|\}\}$/g, "").toUpperCase();
+        return (
+          row.token === token ||
+          rowBare === bare ||
+          legacyBare === bare ||
+          row.legacyToken === token
+        );
+      };
+      setOpenFieldSections((current) => {
+        const next = { ...current };
+        detailsFieldSections.forEach((section, index) => {
+          if (section.rows.some(matchesRow)) {
+            next[`${section.title}-${index}`] = true;
+          }
+        });
+        return next;
+      });
+      setPendingFocusLetterToken(token);
+    },
+    [detailsFieldSections]
+  );
+
+  useEffect(() => {
+    if (!pendingFocusLetterToken) return;
+    const bare = pendingFocusLetterToken.replace(/^\{\{|\}\}$/g, "").toUpperCase();
+    const token = pendingFocusLetterToken.startsWith("{{")
+      ? pendingFocusLetterToken
+      : `{{${bare}}}`;
+    let cancelled = false;
+    const tryFocus = () => {
+      if (cancelled) return true;
+      const candidates = Array.from(
+        document.querySelectorAll(
+          "input[data-letter-field-token], textarea[data-letter-field-token]"
+        )
+      ) as Array<HTMLInputElement | HTMLTextAreaElement>;
+      const el =
+        candidates.find((node) => {
+          const attr = (node.getAttribute("data-letter-field-token") || "").trim();
+          const attrBare = attr.replace(/^\{\{|\}\}$/g, "").toUpperCase();
+          return attr === token || attrBare === bare;
+        }) ?? null;
+      if (!el) return false;
+      try {
+        el.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+      } catch {
+        el.scrollIntoView();
+      }
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        el.focus();
+      }
+      if (typeof el.select === "function" && !el.readOnly) {
+        try {
+          el.select();
+        } catch {
+          /* ignore */
+        }
+      }
+      setPendingFocusLetterToken(null);
+      return true;
+    };
+    if (tryFocus()) return;
+    const t1 = window.setTimeout(() => {
+      if (tryFocus()) return;
+      window.setTimeout(() => {
+        if (!tryFocus()) setPendingFocusLetterToken(null);
+      }, 250);
+    }, 50);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t1);
+    };
+  }, [pendingFocusLetterToken, openFieldSections, detailsFieldSections]);
+
+  // Blob iframe `event.source` can be unreliable — also accept token clicks at page level.
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type !== "app-letter-token-click") return;
+      const raw = String(event.data.token || "").trim();
+      if (!raw) return;
+      focusLetterFieldFromPreviewToken(raw);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [focusLetterFieldFromPreviewToken]);
 
   const handleMirrorRemarksChange = (
     remarksToken: string,
@@ -5828,12 +5945,17 @@ export default function ApplicationDetailsPage() {
               {detailsFieldSections.map((section, sectionIndex) => {
                 const sectionKey = `${section.title}-${sectionIndex}`;
                 const open = openFieldSections[sectionKey] ?? sectionIndex === 0;
-                const mirrorRows = useMirrorTableLetterFields
+                const sectionGrid = section.grid;
+                const useSectionMirror =
+                  useMirrorTableLetterFields && !sectionGrid;
+                const mirrorRows = useSectionMirror
                   ? buildCatalogMirrorFieldRows(section.rows)
                   : [];
-                const fieldCount = useMirrorTableLetterFields
-                  ? mirrorRows.length
-                  : section.rows.length;
+                const fieldCount = sectionGrid
+                  ? section.rows.length
+                  : useSectionMirror
+                    ? mirrorRows.length
+                    : section.rows.length;
                 const inputClass = (readOnly: boolean) =>
                   readOnly
                     ? "field-sizing-content max-h-none w-full cursor-default resize-none overflow-hidden break-words rounded border border-transparent bg-transparent px-2 py-1.5 text-sm leading-snug text-slate-700 outline-none"
@@ -5893,7 +6015,81 @@ export default function ApplicationDetailsPage() {
                 </button>
               {open ? (
               <div className="border-t border-slate-200 bg-white">
-                {useMirrorTableLetterFields ? (
+                {sectionGrid ? (
+                <div className="min-w-0 overflow-x-auto">
+                  <table className="w-full min-w-[28rem] table-fixed border-collapse text-left">
+                    <thead className="sticky top-0 z-[1]">
+                      <tr className="bg-slate-100">
+                        {sectionGrid.headers.map((header, headerIndex) => (
+                          <th
+                            key={`${sectionKey}-h-${headerIndex}`}
+                            scope="col"
+                            title={header}
+                            className={`border-b border-slate-200 bg-slate-100 px-2 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600 ${
+                              headerIndex < sectionGrid.headers.length - 1
+                                ? "border-r"
+                                : ""
+                            }`}
+                          >
+                            <span className="whitespace-normal break-words normal-case tracking-normal">
+                              {header}
+                            </span>
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sectionGrid.cells.map((cellRow, rowIndex) => (
+                        <tr
+                          key={`${sectionKey}-r-${rowIndex}`}
+                          className={rowIndex % 2 === 0 ? "bg-white" : "bg-slate-50/70"}
+                        >
+                          {cellRow.map((row, colIndex) => (
+                            <td
+                              key={
+                                row?.id ??
+                                `${sectionKey}-c-${rowIndex}-${colIndex}`
+                              }
+                              className={`border-b border-slate-200 p-1.5 align-top ${
+                                colIndex < cellRow.length - 1 ? "border-r" : ""
+                              }`}
+                            >
+                              {row ? (
+                                <textarea
+                                  data-letter-field-token={row.token}
+                                  value={row.value}
+                                  readOnly={row.readOnly}
+                                  rows={1}
+                                  ref={autosizeTextArea}
+                                  onChange={(e) => {
+                                    autosizeTextArea(e.currentTarget);
+                                    if (!row.readOnly) {
+                                      handleLetterFieldChange(row, e.target.value);
+                                    }
+                                  }}
+                                  placeholder={
+                                    row.readOnly ? undefined : `Enter ${row.label}`
+                                  }
+                                  aria-label={row.label}
+                                  aria-readonly={row.readOnly || undefined}
+                                  title={
+                                    row.readOnly
+                                      ? "This value comes from the project and can’t be edited"
+                                      : undefined
+                                  }
+                                  className={inputClass(row.readOnly)}
+                                />
+                              ) : (
+                                <span className="px-2 py-1.5 text-sm text-slate-300">—</span>
+                              )}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                ) : useSectionMirror ? (
                 <div className="min-w-0 overflow-x-hidden">
                   <table className="w-full table-fixed border-collapse text-left">
                     <colgroup>
@@ -5999,6 +6195,7 @@ export default function ApplicationDetailsPage() {
                             ) : null}
                             <td className="border-b border-r border-slate-200 p-1.5 align-top">
                               <textarea
+                                data-letter-field-token={row.token}
                                 value={row.value}
                                 readOnly={row.readOnly}
                                 rows={1}
@@ -6020,6 +6217,7 @@ export default function ApplicationDetailsPage() {
                             </td>
                             <td className="border-b border-slate-200 p-1.5 align-top">
                               <textarea
+                                data-letter-field-token={mirror.remarksToken}
                                 value={remarksValue}
                                 readOnly={remarksReadOnly}
                                 rows={1}
@@ -6087,6 +6285,7 @@ export default function ApplicationDetailsPage() {
                           <td className="border-b border-slate-200 p-1.5 align-middle">
                             <input
                               type="text"
+                              data-letter-field-token={row.token}
                               value={row.value}
                               readOnly={row.readOnly}
                               onChange={(e) => {
@@ -6176,6 +6375,7 @@ export default function ApplicationDetailsPage() {
               isLoading={isPreviewLoading}
               loadError={previewError}
               notice={previewNotice}
+              onLetterTokenClick={focusLetterFieldFromPreviewToken}
             />
           </div>
         </div>

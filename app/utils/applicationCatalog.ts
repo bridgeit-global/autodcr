@@ -340,7 +340,8 @@ export function buildCatalogLetterFieldRows(
       id: ph.id,
       token: ph.token,
       legacyToken,
-      label: ph.label?.trim() || ph.token,
+      // Field column = template token so left pane matches preview `{{…}}` names.
+      label: ph.token?.trim() || ph.label?.trim() || ph.id,
       value,
       required: ph.required,
       uiGroup: ph.ui_group,
@@ -388,11 +389,20 @@ export function filterCatalogPlaceholdersUsedInTemplate(
   return filtered.length > 0 ? filtered : placeholders;
 }
 
+/** Multi-column token grid (e.g. NOCAS Corner/Lat/Long) for left-pane table input. */
+export type CatalogLetterFieldGrid = {
+  headers: string[];
+  /** `cells[row][col]` maps to a letter field, or null when the HTML cell has no token. */
+  cells: (CatalogLetterFieldRow | null)[][];
+};
+
 export type CatalogLetterFieldSection = {
   title: string;
   rows: CatalogLetterFieldRow[];
   /** Parsed particulars Sr No when grouped from a form-grid table. */
   srNo?: number;
+  /** When set, Letter fields render as a header-matching table (not Field|Value). */
+  grid?: CatalogLetterFieldGrid;
 };
 
 /** Group letter fields by `section_label` from Supabase. */
@@ -793,6 +803,182 @@ export function catalogDocumentUsesMirrorTableLetterFields(
   layout: CatalogParticularsTableLayout | null | undefined
 ): boolean {
   return Boolean(layout?.groups.length);
+}
+
+export type CatalogTokenGridLayout = {
+  id: string;
+  headers: string[];
+  /** Body rows: one token (or null) per column. */
+  rowTokens: (string | null)[][];
+  /** `{{TOKEN}}` → cell coordinates. */
+  tokenCell: Record<string, { row: number; col: number }>;
+  /** Optional title from a preceding `.section-head`. */
+  titleHint: string | null;
+};
+
+function collapseHeaderLabel(raw: string): string {
+  return raw.replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Data grids with a real thead + multi-token body rows (NOCAS coordinates, poles, …).
+ * Excludes meta/label-value tables and CFO Particulars/Remarks sheets.
+ */
+function isTokenGridTable(table: Element): boolean {
+  if (table.classList.contains("fee-table")) return false;
+  if (
+    table.classList.contains("meta-table") ||
+    table.classList.contains("label-value-table") ||
+    table.classList.contains("subject-reference-table") ||
+    table.classList.contains("subject-table") ||
+    table.classList.contains("signature-table")
+  ) {
+    return false;
+  }
+  if (isParticularsFormTable(table)) return false;
+  const headRow = table.querySelector("thead tr");
+  if (!headRow) return false;
+  const headers = directCellElements(headRow);
+  if (headers.length < 2) return false;
+  const bodyRows = Array.from(
+    (table.querySelector("tbody") ?? table).querySelectorAll(":scope > tr")
+  ).filter((tr) => !tr.closest("thead") && tr.querySelector("td"));
+  let tokenRows = 0;
+  for (const tr of bodyRows) {
+    const cells = directCellElements(tr);
+    const tokenCells = cells.filter(
+      (cell) => extractMustacheTokens(cell.innerHTML || "").length > 0
+    ).length;
+    if (tokenCells >= 2) tokenRows += 1;
+  }
+  return tokenRows >= 1;
+}
+
+function titleHintBeforeTable(table: Element): string | null {
+  let el: Element | null = table.previousElementSibling;
+  while (el) {
+    if (el.classList.contains("section-head") || el.tagName === "H2" || el.tagName === "H3") {
+      const text = collapseHeaderLabel(el.textContent ?? "");
+      return text || null;
+    }
+    if (el.tagName === "TABLE" || el.tagName === "P" || el.tagName === "OL") break;
+    el = el.previousElementSibling;
+  }
+  return null;
+}
+
+/**
+ * Parse every multi-column token data table in catalog HTML.
+ * Used so Letter fields mirror the document table (same headers, same cells).
+ */
+export function parseCatalogTokenGridLayouts(
+  html: string | null | undefined
+): CatalogTokenGridLayout[] {
+  if (!html?.trim() || typeof DOMParser === "undefined") return [];
+  let doc: Document;
+  try {
+    doc = new DOMParser().parseFromString(html, "text/html");
+  } catch {
+    return [];
+  }
+  const tables = Array.from(doc.querySelectorAll("table")).filter(isTokenGridTable);
+  const layouts: CatalogTokenGridLayout[] = [];
+  tables.forEach((table, tableIndex) => {
+    const headRow = table.querySelector("thead tr");
+    if (!headRow) return;
+    const headerCells = directCellElements(headRow);
+    const headers = headerCells.map((cell) =>
+      collapseHeaderLabel(cell.textContent ?? `Column ${headerCells.indexOf(cell) + 1}`)
+    );
+    const colCount = headers.length;
+    if (colCount < 2) return;
+    const bodyRows = Array.from(
+      (table.querySelector("tbody") ?? table).querySelectorAll(":scope > tr")
+    ).filter((tr) => !tr.closest("thead") && tr.querySelector("td"));
+    const rowTokens: (string | null)[][] = [];
+    const tokenCell: Record<string, { row: number; col: number }> = {};
+    bodyRows.forEach((tr) => {
+      const cells = directCellElements(tr);
+      const row: (string | null)[] = [];
+      for (let col = 0; col < colCount; col += 1) {
+        const cell = cells[col];
+        const tokens = cell ? extractMustacheTokens(cell.innerHTML || "") : [];
+        const token = tokens[0] ?? null;
+        row.push(token);
+        if (token && tokenCell[token] == null) {
+          tokenCell[token] = { row: rowTokens.length, col };
+        }
+      }
+      if (row.some(Boolean)) rowTokens.push(row);
+    });
+    if (!rowTokens.length || Object.keys(tokenCell).length < 2) return;
+    layouts.push({
+      id: `grid-${tableIndex}`,
+      headers,
+      rowTokens,
+      tokenCell,
+      titleHint: titleHintBeforeTable(table),
+    });
+  });
+  return layouts;
+}
+
+function findLetterFieldRowByToken(
+  rows: CatalogLetterFieldRow[],
+  token: string | null
+): CatalogLetterFieldRow | null {
+  if (!token) return null;
+  const bare = token.replace(/^\{\{|\}\}$/g, "");
+  return (
+    rows.find(
+      (row) =>
+        row.token === token ||
+        row.token === `{{${bare}}}` ||
+        row.token.replace(/^\{\{|\}\}$/g, "") === bare ||
+        (row.legacyToken != null &&
+          (row.legacyToken === bare || `{{${row.legacyToken}}}` === token))
+    ) ?? null
+  );
+}
+
+/**
+ * Promote HTML token grids into table Letter-field sections; leftover rows stay Field|Value.
+ */
+export function groupCatalogTokenGridFieldRows(
+  rows: CatalogLetterFieldRow[],
+  layouts: CatalogTokenGridLayout[]
+): CatalogLetterFieldSection[] {
+  if (!rows.length) return [];
+  if (!layouts.length) return groupCatalogLetterFieldRows(rows);
+
+  const usedIds = new Set<string>();
+  const sections: CatalogLetterFieldSection[] = [];
+
+  for (const layout of layouts) {
+    const cells: (CatalogLetterFieldRow | null)[][] = layout.rowTokens.map((tokenRow) =>
+      tokenRow.map((token) => findLetterFieldRowByToken(rows, token))
+    );
+    const flatRows = cells
+      .flat()
+      .filter((row): row is CatalogLetterFieldRow => row != null);
+    if (!flatRows.length) continue;
+    for (const row of flatRows) usedIds.add(row.id);
+    const title =
+      flatRows.find((row) => row.sectionLabel?.trim())?.sectionLabel?.trim() ||
+      layout.titleHint ||
+      "Table";
+    sections.push({
+      title,
+      rows: flatRows,
+      grid: { headers: layout.headers, cells },
+    });
+  }
+
+  const remaining = rows.filter((row) => !usedIds.has(row.id));
+  if (remaining.length) {
+    sections.push(...groupCatalogLetterFieldRows(remaining));
+  }
+  return sections;
 }
 
 function mirrorSrNoForLetterFieldRow(
