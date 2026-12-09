@@ -37,6 +37,7 @@ import {
   fetchApplicationCatalogTypeByTitle,
   fetchDocumentsForApplicationType,
   fetchResolvedPlaceholdersForApplication,
+  isTokenGridInternalDraftKey,
   pickCatalogDocument,
   formatCatalogDateDmy,
   resolveArchitectOrLsRoleLabel,
@@ -126,6 +127,8 @@ export type ApplicationPreviewSource = {
    * Session overrides from Application Details Letter fields.
    * Keys are catalog `{{TOKEN}}` and/or legacy `$project_*` keys (with or without `$`).
    * Applied after catalogPlaceholderFieldMap so typed values win in preview/PDF.
+   * May also include `__token_grid_row_counts__` / `__token_grid_repeatable_meta__`
+   * for expand/trim of Partner-style repeatable tables before token replace.
    */
   fieldOverrides?: Record<string, string> | null;
   projectData?: {
@@ -1780,6 +1783,10 @@ function buildPagedPreviewStartScript(
       : "";
     style.textContent =
       lhRules +
+      /* Screen: undo Paged.js height:100% so letterhead footer is not clipped. */
+      "html,body{height:auto!important;max-height:none!important;min-height:0!important;" +
+      "overflow-x:hidden!important;overflow-y:auto!important;}" +
+      ".pagedjs_pages{height:auto!important;max-height:none!important;min-height:0!important;}" +
       /* Print must clip to A4 — overflow:visible + preview padding created blank pages. */
       "@media print{" +
       "html,body{margin:0!important;padding:0!important;height:auto!important;max-height:none!important;" +
@@ -1921,6 +1928,16 @@ function buildPagedPreviewStartScript(
           el.style.setProperty("background-color", "transparent", "important");
           el.style.setProperty("overflow", "hidden", "important");
         });
+        // Undo Paged.js height:100% clip so letterhead footer is scrollable in preview.
+        document.documentElement.style.setProperty("height", "auto", "important");
+        document.documentElement.style.setProperty("max-height", "none", "important");
+        document.body.style.setProperty("height", "auto", "important");
+        document.body.style.setProperty("max-height", "none", "important");
+        var pagesWrapFix = document.querySelector(".pagedjs_pages");
+        if (pagesWrapFix) {
+          pagesWrapFix.style.setProperty("height", "auto", "important");
+          pagesWrapFix.style.setProperty("max-height", "none", "important");
+        }
         if (isFirst && LETTERHEAD_URL) {
           // Single paint on pagebox. Horizontal overscale crops left-edge dirt;
           // height stops short so “Page X of Y” sits under the letterhead footer.
@@ -2705,12 +2722,26 @@ function injectPaginatedStyles(
     margin: ${effectivePageMarginTopFirst} ${pageMarginRight} ${pageMarginBottom} ${pageMarginLeft};
   }
 
+  /*
+   * Paged.js polyfill sets html/body/.pagedjs_pages to height/max-height:100%,
+   * which clips the A4 sheet to the iframe viewport and hides the letterhead
+   * footer (+ page #). Screen preview must grow with the page(s).
+   */
   html, body {
-    margin: 0;
-    padding: 0;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+    min-height: 0 !important;
     background-color: #ffffff !important;
     background-image: none !important;
     overflow-x: hidden !important;
+    overflow-y: auto !important;
+  }
+  .pagedjs_pages {
+    height: auto !important;
+    max-height: none !important;
+    min-height: 0 !important;
   }
 
   /* Normalize root wrapper width only (do not zero out paddings/margins that
@@ -3140,6 +3171,14 @@ function injectPaginatedStyles(
   .pagedjs_page_content .field-value .value-bold {
     font-weight: bold !important;
   }
+  /* Static column headers stay regular; filled tokens keep .value-bold. */
+  .pagedjs_page_content table th {
+    font-weight: normal !important;
+  }
+  .pagedjs_page_content table td .value-bold,
+  .pagedjs_page_content table .value-bold {
+    font-weight: bold !important;
+  }
   /* Click preview value → focus matching Letter field (data-letter-token). */
   .pagedjs_page_content [data-letter-token],
   [data-letter-token] {
@@ -3259,7 +3298,9 @@ function injectPaginatedStyles(
   }
   /*
    * Opt-in densify (main.page.letter-dense): Supervision memos + Architect PAC
-   * + NOCAS Undertaking 1B. Keep 10pt; lh 1.25.
+   * + NOCAS Undertaking 1B + MahaRERA Format A. Keep 10pt; lh 1.25.
+   * Selectors must beat global main.page > p { line-height: 1.5 !important }
+   * (0,2,2) — otherwise densify never reaches body paragraphs.
    */
   .pagedjs_page_content .letter-dense,
   .pagedjs_page_content .letter-dense.page,
@@ -3271,7 +3312,10 @@ function injectPaginatedStyles(
   .pagedjs_page_content .letter-dense .form-subtitle,
   .pagedjs_page_content .letter-dense .to-block .to-label,
   .pagedjs_page_content .letter-dense .to-block .to-content p,
+  .pagedjs_page_content main.page.letter-dense > p,
+  .pagedjs_page_content .page.letter-dense > p,
   .pagedjs_page_content .letter-dense > p,
+  .pagedjs_page_content main.page.letter-dense p.body-indent,
   .pagedjs_page_content .letter-dense p.body-indent,
   .pagedjs_page_content .letter-dense .meta-table td,
   .pagedjs_page_content .letter-dense .meta-table .lbl,
@@ -3328,8 +3372,25 @@ function injectPaginatedStyles(
   .pagedjs_page_content .letter-dense .form-table td {
     padding: 2px 4px !important;
   }
+  /*
+   * letter-dense closing: never keep-together under letterhead chrome —
+   * nested avoid + 84pt footer clearance parks the signer on page 2.
+   * Densify rhythm (lh 1.25) keeps Place/Date above the letterhead footer.
+   */
   .pagedjs_page_content .letter-dense .closing {
     margin-top: 6px !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+    break-before: auto !important;
+    page-break-before: auto !important;
+  }
+  .pagedjs_page_content .letter-dense table th,
+  .pagedjs_page_content .letter-dense table td {
+    padding: 2px 4px !important;
+    line-height: 1.25 !important;
+  }
+  .pagedjs_page_content .letter-dense .dsc-stamp-slot {
+    height: 48px !important;
   }
   .pagedjs_page_content .letter-dense .sig-grid {
     margin-top: 4px !important;
@@ -3860,6 +3921,12 @@ export async function fetchApplicationPreviewHtmlRaw(
   }
 
   applyCatalogFieldOverrides(formValues, source?.fieldOverrides);
+  // Re-attach grid row-count / layout meta (skipped by applyCatalogFieldOverrides).
+  if (source?.fieldOverrides) {
+    for (const [key, value] of Object.entries(source.fieldOverrides)) {
+      if (isTokenGridInternalDraftKey(key)) formValues[key] = value;
+    }
+  }
   keepOwnerPersonNameOnPreviewFields(formValues, source);
   // Catalog `{{VALIDITY}}` often missing on applicant rows — use session COA/LBS expiry.
   if (!(formValues["{{VALIDITY}}"] || "").trim()) {

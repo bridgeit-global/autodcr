@@ -13,8 +13,10 @@ import {
 } from "@/app/utils/cleanAppointmentLetterTypes";
 import { enrichConsultantAppointmentFields } from "@/app/utils/enrichConsultantAppointmentFields";
 import {
+  applyRepeatableTokenGridRowCountsFromPreviewFields,
   catalogDocumentShowsLetterhead,
   catalogDocumentShowsQrcode,
+  isTokenGridInternalDraftKey,
   normalizePlotTypeLabelsInTemplateHtml,
   plotBelongsToFromPreviewFields,
   PLOT_BELONGS_TO_FIELD_KEY,
@@ -964,9 +966,20 @@ export async function POST(request: NextRequest) {
       fieldsForTemplate = omitLetterheadTemplateFields(fieldsForTemplate);
     }
 
+    // Expand / trim Partner-style repeatable token grids before substitution.
+    mergedHtml = applyRepeatableTokenGridRowCountsFromPreviewFields(
+      mergedHtml,
+      fieldsForTemplate
+    );
+    const fieldsForReplace: Record<string, string | undefined> = {};
+    for (const [key, value] of Object.entries(fieldsForTemplate)) {
+      if (isTokenGridInternalDraftKey(key)) continue;
+      fieldsForReplace[key] = value;
+    }
+
     let finalHtml = removeEmptyAddressParagraphs(
       mergeBuildingProposalOfficerZoneParagraphs(
-        replaceTemplateTokens(mergedHtml, fieldsForTemplate)
+        replaceTemplateTokens(mergedHtml, fieldsForReplace)
       )
     );
 

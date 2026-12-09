@@ -394,6 +394,19 @@ export type CatalogLetterFieldGrid = {
   headers: string[];
   /** `cells[row][col]` maps to a letter field, or null when the HTML cell has no token. */
   cells: (CatalogLetterFieldRow | null)[][];
+  /**
+   * Plain text from HTML cells with no `{{TOKEN}}` (e.g. S.No. `1`/`2`/`3`).
+   * Parallel to `cells`; shown read-only when the matching cell has no field.
+   */
+  staticCells?: (string | null)[][];
+  /** Layout id from `parseCatalogTokenGridLayouts` (e.g. `grid-0`). */
+  gridId?: string;
+  /** True when rows can be + / deleted (Partner orgs/status style). */
+  repeatable?: boolean;
+  /** Per-column mustache pattern with `#` for 1-based row index. */
+  rowPatterns?: (string | null)[];
+  /** Body rows baked into the HTML template. */
+  templateRowCount?: number;
 };
 
 export type CatalogLetterFieldSection = {
@@ -496,6 +509,8 @@ export type CatalogParticularsTableLayout = {
   tokenReference: Record<string, string>;
   /** True when the template table has a Reference column. */
   hasReferenceColumn: boolean;
+  /** False for Particulars|Details tables with no Remarks column. */
+  hasRemarksColumn: boolean;
 };
 
 const MUSTACHE_TOKEN_RE = /\{\{[A-Za-z0-9_]+\}\}/g;
@@ -549,6 +564,7 @@ function mapParticularsTableColumns(table: Element): ParticularsColumnMap {
     value: null,
     remarks: null,
   };
+  let sawRemarksHeader = false;
   heads.forEach((cell, index) => {
     const t = normalizeCellText(cell.textContent ?? "").toLowerCase();
     if (map.sr == null && (t.includes("sr") || t === "no" || t.includes("sr no"))) {
@@ -567,12 +583,21 @@ function mapParticularsTableColumns(table: Element): ParticularsColumnMap {
       map.value == null &&
       (t.includes("to be filled") ||
         t.includes("filled by") ||
-        t.includes("architect") && t.includes("fill"))
+        (t.includes("architect") && t.includes("fill")) ||
+        // MahaRERA finance: Particulars | Details
+        t === "details" ||
+        t.includes("details to be") ||
+        t.startsWith("detail") ||
+        // Quarterly Form 2/3: Particulars | Amount / Estimated Cost
+        t.includes("estimated cost") ||
+        t.includes("actual cost") ||
+        (t.includes("amount") && !t.includes("remark")))
     ) {
       map.value = index;
       return;
     }
     if (map.remarks == null && t.includes("remark")) {
+      sawRemarksHeader = true;
       map.remarks = index;
     }
   });
@@ -582,7 +607,24 @@ function mapParticularsTableColumns(table: Element): ParticularsColumnMap {
   if (map.value == null && heads.length >= 4) {
     map.value = map.remarks != null ? map.remarks - 1 : heads.length - 2;
   }
-  if (map.remarks == null && heads.length >= 2) map.remarks = heads.length - 1;
+  // Only invent a Remarks column when the header actually names one (or CFO 4+/5-col).
+  if (map.remarks == null && sawRemarksHeader) {
+    map.remarks = heads.length - 1;
+  } else if (map.remarks == null && heads.length >= 4 && map.value != null) {
+    // Classic CFO: last col is Remarks when a fill column was already identified.
+    const last = heads.length - 1;
+    if (last !== map.value && last !== map.particulars && last !== map.sr) {
+      map.remarks = last;
+    }
+  }
+  // 3-col Particulars | Details: if value still unset, use last non-particulars cell.
+  if (map.value == null && map.particulars != null && heads.length >= 3) {
+    for (let i = heads.length - 1; i >= 0; i -= 1) {
+      if (i === map.sr || i === map.particulars || i === map.reference) continue;
+      map.value = i;
+      break;
+    }
+  }
   return map;
 }
 
@@ -614,14 +656,35 @@ function isParticularsFormTable(table: Element): boolean {
   const hasRemarks = head.includes("remark");
   const hasFillByArchitect =
     head.includes("to be filled") || head.includes("filled by architect");
+  const hasDetailsFill =
+    /\bdetails\b/.test(head) && !head.includes("particulars details");
+  const hasAmountFill =
+    /\bamount\b/.test(head) ||
+    head.includes("estimated cost") ||
+    head.includes("actual cost");
   const hasReference = /\breference\b/.test(head);
   const hasSrMarkedCells = Boolean(table.querySelector("td.sr, th.sr"));
+  const headRow = table.querySelector("thead tr") ?? table.querySelector("tr");
+  const colCount = headRow ? directCellElements(headRow).length : 0;
   // CFO form: Particulars + Remarks + (fill column | reference | td.sr markers)
   if (
     hasParticulars &&
     hasRemarks &&
     (hasFillByArchitect || hasReference || hasSrMarkedCells)
   ) {
+    return true;
+  }
+  // MahaRERA finance: Particulars + Details / To be filled (no Remarks)
+  if (
+    hasParticulars &&
+    !hasRemarks &&
+    (hasFillByArchitect || hasDetailsFill || hasSrMarkedCells)
+  ) {
+    return true;
+  }
+  // Quarterly Form 2/3: Sr + Particulars + single Amount/Cost column only
+  // (skip multi-cost grids like Form 3 Table F with Estimated/Proposed/Actual).
+  if (hasParticulars && !hasRemarks && hasAmountFill && colCount === 3) {
     return true;
   }
   // Marked Sr cells + particulars (even if header wording varies)
@@ -631,10 +694,17 @@ function isParticularsFormTable(table: Element): boolean {
 
 function parseSrNoFromCell(cell: Element | null | undefined): number | null {
   if (!cell) return null;
+  const dataIdx = cell.getAttribute("data-sr-index");
+  if (dataIdx && /^\d{1,4}$/.test(dataIdx)) {
+    const n = Number(dataIdx);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
   const text = (cell.textContent ?? "").replace(/\s+/g, " ").trim();
-  if (!/^\d{1,3}$/.test(text)) return null;
-  const n = Number(text);
-  return Number.isFinite(n) && n > 0 ? n : null;
+  if (/^\d{1,3}$/.test(text)) {
+    const n = Number(text);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+  return null;
 }
 
 function findSrCell(tr: Element, cells: Element[]): Element | null {
@@ -795,6 +865,7 @@ export function parseCatalogParticularsTableLayout(
     tokenParticulars,
     tokenReference,
     hasReferenceColumn: columns.reference != null,
+    hasRemarksColumn: columns.remarks != null,
   };
 }
 
@@ -810,11 +881,226 @@ export type CatalogTokenGridLayout = {
   headers: string[];
   /** Body rows: one token (or null) per column. */
   rowTokens: (string | null)[][];
+  /** Plain text for non-token body cells (S.No., fixed labels, …). */
+  rowStaticText: (string | null)[][];
   /** `{{TOKEN}}` → cell coordinates. */
   tokenCell: Record<string, { row: number; col: number }>;
   /** Optional title from a preceding `.section-head`. */
   titleHint: string | null;
+  /**
+   * True when every non-serial cell is a token and tokens share a numeric
+   * row index (Partner ORG/STATUS tables). Form 1 task grids stay false.
+   */
+  repeatable: boolean;
+  /** Per-column mustache with `#` = 1-based row index; null for serial/static cols. */
+  rowPatterns: (string | null)[];
 };
+
+/** Draft / override key storing `Record<gridId, visibleRowCount>` as JSON. */
+export const TOKEN_GRID_ROW_COUNTS_DRAFT_KEY = "__token_grid_row_counts__";
+
+export function parseTokenGridRowCountsDraft(
+  fieldValues: Record<string, string> | null | undefined
+): Record<string, number> {
+  const raw = fieldValues?.[TOKEN_GRID_ROW_COUNTS_DRAFT_KEY];
+  if (!raw?.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, number> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const n = typeof value === "number" ? value : Number(value);
+      if (Number.isFinite(n) && n >= 1) out[key] = Math.floor(n);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function serializeTokenGridRowCountsDraft(
+  counts: Record<string, number>
+): string {
+  return JSON.stringify(counts);
+}
+
+/** Compact repeatable-grid meta for preview expand/trim when DOMParser is unavailable. */
+export const TOKEN_GRID_REPEATABLE_META_DRAFT_KEY = "__token_grid_repeatable_meta__";
+
+export type TokenGridRepeatableMeta = {
+  id: string;
+  rowPatterns: (string | null)[];
+  templateRowCount: number;
+};
+
+export function serializeTokenGridRepeatableMeta(
+  layouts: CatalogTokenGridLayout[]
+): string {
+  const meta: TokenGridRepeatableMeta[] = layouts
+    .filter((layout) => layout.repeatable)
+    .map((layout) => ({
+      id: layout.id,
+      rowPatterns: layout.rowPatterns,
+      templateRowCount: layout.rowTokens.length,
+    }));
+  return JSON.stringify(meta);
+}
+
+export function parseTokenGridRepeatableMeta(
+  fieldValues: Record<string, string> | null | undefined
+): TokenGridRepeatableMeta[] {
+  const raw = fieldValues?.[TOKEN_GRID_REPEATABLE_META_DRAFT_KEY];
+  if (!raw?.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => {
+        if (!item || typeof item !== "object") return null;
+        const row = item as Record<string, unknown>;
+        const id = typeof row.id === "string" ? row.id : "";
+        if (!id) return null;
+        const rowPatterns = Array.isArray(row.rowPatterns)
+          ? row.rowPatterns.map((p) => (typeof p === "string" ? p : null))
+          : [];
+        const templateRowCount = Math.max(
+          1,
+          Math.floor(Number(row.templateRowCount) || 1)
+        );
+        return { id, rowPatterns, templateRowCount };
+      })
+      .filter((item): item is TokenGridRepeatableMeta => item != null);
+  } catch {
+    return [];
+  }
+}
+
+const TOKEN_GRID_INTERNAL_DRAFT_KEYS = new Set([
+  TOKEN_GRID_ROW_COUNTS_DRAFT_KEY,
+  TOKEN_GRID_REPEATABLE_META_DRAFT_KEY,
+]);
+
+/** Strip internal draft keys before applying overrides to preview field maps. */
+export function omitTokenGridRowCountsDraftKey(
+  overrides: Record<string, string> | null | undefined
+): Record<string, string> {
+  if (!overrides) return {};
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(overrides)) {
+    if (TOKEN_GRID_INTERNAL_DRAFT_KEYS.has(key)) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
+/** True when key is session-only metadata, not a letter token. */
+export function isTokenGridInternalDraftKey(key: string): boolean {
+  return TOKEN_GRID_INTERNAL_DRAFT_KEYS.has(key);
+}
+
+export function tokenForRepeatableRow(
+  pattern: string | null | undefined,
+  rowIndex1Based: number
+): string | null {
+  if (!pattern || rowIndex1Based < 1) return null;
+  return pattern.replace(/#/g, String(rowIndex1Based));
+}
+
+function isSerialStaticText(text: string | null | undefined): boolean {
+  if (!text?.trim()) return true;
+  return /^\d{1,4}$/.test(text.trim());
+}
+
+/**
+ * Build `{{FOO_#_BAR}}` from two tokens that differ only by row index.
+ */
+function deriveTokenRowPattern(
+  tokenRow0: string,
+  tokenRow1: string,
+  index0: number,
+  index1: number
+): string | null {
+  const bare0 = tokenRow0.replace(/^\{\{|\}\}$/g, "");
+  const bare1 = tokenRow1.replace(/^\{\{|\}\}$/g, "");
+  if (!bare0 || !bare1) return null;
+  // Try each numeric occurrence of index0 separately so PARTNER_1_ORG1 vs
+  // PARTNER_1_ORG2 becomes PARTNER_1_ORG# (not PARTNER_#_ORG#).
+  const indexStr = String(index0);
+  const re = new RegExp(`(^|\\D)(${indexStr})(?!\\d)`, "g");
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(bare0)) !== null) {
+    const digitStart = match.index + match[1].length;
+    const patterned =
+      bare0.slice(0, digitStart) + "#" + bare0.slice(digitStart + indexStr.length);
+    if (patterned.replace(/#/g, String(index1)) === bare1) {
+      return `{{${patterned}}}`;
+    }
+  }
+  return null;
+}
+
+function analyzeRepeatableTokenGrid(
+  rowTokens: (string | null)[][],
+  rowStaticText: (string | null)[][]
+): { repeatable: boolean; rowPatterns: (string | null)[] } {
+  const colCount = rowTokens[0]?.length ?? 0;
+  const empty = { repeatable: false, rowPatterns: Array.from({ length: colCount }, () => null) };
+  if (rowTokens.length < 2 || colCount < 2) return empty;
+
+  for (let r = 0; r < rowTokens.length; r += 1) {
+    for (let c = 0; c < colCount; c += 1) {
+      const token = rowTokens[r]?.[c] ?? null;
+      const staticText = rowStaticText[r]?.[c] ?? null;
+      if (token) continue;
+      if (!isSerialStaticText(staticText)) return empty;
+    }
+  }
+
+  const rowPatterns: (string | null)[] = [];
+  for (let c = 0; c < colCount; c += 1) {
+    const t0 = rowTokens[0]?.[c] ?? null;
+    const t1 = rowTokens[1]?.[c] ?? null;
+    if (!t0 || !t1) {
+      rowPatterns.push(null);
+      continue;
+    }
+    const pattern = deriveTokenRowPattern(t0, t1, 1, 2);
+    if (!pattern) return empty;
+    for (let r = 2; r < rowTokens.length; r += 1) {
+      const expected = tokenForRepeatableRow(pattern, r + 1);
+      if ((rowTokens[r]?.[c] ?? null) !== expected) return empty;
+    }
+    rowPatterns.push(pattern);
+  }
+
+  if (!rowPatterns.some(Boolean)) return empty;
+  return { repeatable: true, rowPatterns };
+}
+
+export function inferVisibleRepeatableRowCount(
+  layout: CatalogTokenGridLayout,
+  values: Record<string, string> | null | undefined
+): number {
+  if (!layout.repeatable) return layout.rowTokens.length;
+  const bag = values ?? {};
+  let max = 0;
+  const probeMax = Math.max(layout.rowTokens.length, 64);
+  for (let i = 1; i <= probeMax; i += 1) {
+    let any = false;
+    for (const pattern of layout.rowPatterns) {
+      const token = tokenForRepeatableRow(pattern, i);
+      if (!token) continue;
+      const bare = token.replace(/^\{\{|\}\}$/g, "");
+      const raw = (bag[token] ?? bag[bare] ?? "").trim();
+      if (raw) {
+        any = true;
+        break;
+      }
+    }
+    if (any) max = i;
+  }
+  return Math.max(1, max);
+}
 
 function collapseHeaderLabel(raw: string): string {
   return raw.replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
@@ -843,13 +1129,16 @@ function isTokenGridTable(table: Element): boolean {
   const bodyRows = Array.from(
     (table.querySelector("tbody") ?? table).querySelectorAll(":scope > tr")
   ).filter((tr) => !tr.closest("thead") && tr.querySelector("td"));
+  // 3+ column sheets (Form 1 Table A) often have Sr + label + one token.
+  // 2-column sheets still require 2+ tokens so label|value pairs stay Field|Value.
+  const minTokensPerRow = headers.length >= 3 ? 1 : 2;
   let tokenRows = 0;
   for (const tr of bodyRows) {
     const cells = directCellElements(tr);
     const tokenCells = cells.filter(
       (cell) => extractMustacheTokens(cell.innerHTML || "").length > 0
     ).length;
-    if (tokenCells >= 2) tokenRows += 1;
+    if (tokenCells >= minTokensPerRow) tokenRows += 1;
   }
   return tokenRows >= 1;
 }
@@ -857,7 +1146,12 @@ function isTokenGridTable(table: Element): boolean {
 function titleHintBeforeTable(table: Element): string | null {
   let el: Element | null = table.previousElementSibling;
   while (el) {
-    if (el.classList.contains("section-head") || el.tagName === "H2" || el.tagName === "H3") {
+    if (
+      el.classList.contains("section-head") ||
+      el.classList.contains("form-subtitle") ||
+      el.tagName === "H2" ||
+      el.tagName === "H3"
+    ) {
       const text = collapseHeaderLabel(el.textContent ?? "");
       return text || null;
     }
@@ -896,31 +1190,72 @@ export function parseCatalogTokenGridLayouts(
       (table.querySelector("tbody") ?? table).querySelectorAll(":scope > tr")
     ).filter((tr) => !tr.closest("thead") && tr.querySelector("td"));
     const rowTokens: (string | null)[][] = [];
+    const rowStaticText: (string | null)[][] = [];
     const tokenCell: Record<string, { row: number; col: number }> = {};
     bodyRows.forEach((tr) => {
       const cells = directCellElements(tr);
       const row: (string | null)[] = [];
+      const staticRow: (string | null)[] = [];
       for (let col = 0; col < colCount; col += 1) {
         const cell = cells[col];
         const tokens = cell ? extractMustacheTokens(cell.innerHTML || "") : [];
         const token = tokens[0] ?? null;
         row.push(token);
+        const plain = cell ? collapseHeaderLabel(cell.textContent ?? "") : "";
+        staticRow.push(token ? null : plain || null);
         if (token && tokenCell[token] == null) {
           tokenCell[token] = { row: rowTokens.length, col };
         }
       }
-      if (row.some(Boolean)) rowTokens.push(row);
+      if (row.some(Boolean)) {
+        rowTokens.push(row);
+        rowStaticText.push(staticRow);
+      }
     });
     if (!rowTokens.length || Object.keys(tokenCell).length < 2) return;
+    const { repeatable, rowPatterns } = analyzeRepeatableTokenGrid(
+      rowTokens,
+      rowStaticText
+    );
     layouts.push({
       id: `grid-${tableIndex}`,
       headers,
       rowTokens,
+      rowStaticText,
       tokenCell,
       titleHint: titleHintBeforeTable(table),
+      repeatable,
+      rowPatterns,
     });
   });
   return layouts;
+}
+
+function syntheticLetterFieldRow(
+  token: string,
+  value: string,
+  sectionLabel: string | null
+): CatalogLetterFieldRow {
+  return {
+    id: `synthetic:${token}`,
+    token,
+    legacyToken: null,
+    label: token,
+    value,
+    required: false,
+    uiGroup: "",
+    sectionLabel,
+    readOnly: false,
+  };
+}
+
+function overrideValueForToken(
+  overrides: Record<string, string> | null | undefined,
+  token: string
+): string {
+  if (!overrides) return "";
+  const bare = token.replace(/^\{\{|\}\}$/g, "");
+  return overrides[token] ?? overrides[bare] ?? "";
 }
 
 function findLetterFieldRowByToken(
@@ -941,36 +1276,117 @@ function findLetterFieldRowByToken(
   );
 }
 
+export type GroupCatalogTokenGridOptions = {
+  rowCounts?: Record<string, number> | null;
+  overrides?: Record<string, string> | null;
+};
+
 /**
  * Promote HTML token grids into table Letter-field sections; leftover rows stay Field|Value.
+ * Repeatable grids honour `rowCounts` (default 1) and synthesize rows past the template.
  */
 export function groupCatalogTokenGridFieldRows(
   rows: CatalogLetterFieldRow[],
-  layouts: CatalogTokenGridLayout[]
+  layouts: CatalogTokenGridLayout[],
+  opts?: GroupCatalogTokenGridOptions
 ): CatalogLetterFieldSection[] {
-  if (!rows.length) return [];
+  if (!rows.length && !layouts.some((l) => l.repeatable)) {
+    return [];
+  }
   if (!layouts.length) return groupCatalogLetterFieldRows(rows);
 
   const usedIds = new Set<string>();
   const sections: CatalogLetterFieldSection[] = [];
+  const overrides = opts?.overrides ?? null;
+  const rowCounts = opts?.rowCounts ?? null;
 
   for (const layout of layouts) {
-    const cells: (CatalogLetterFieldRow | null)[][] = layout.rowTokens.map((tokenRow) =>
-      tokenRow.map((token) => findLetterFieldRowByToken(rows, token))
-    );
+    const titleHint = layout.titleHint || "Table";
+    const templateCount = layout.rowTokens.length;
+    const visibleCount = layout.repeatable
+      ? Math.max(1, Math.floor(rowCounts?.[layout.id] ?? 1))
+      : templateCount;
+
+    const cells: (CatalogLetterFieldRow | null)[][] = [];
+    const staticCells: (string | null)[][] = [];
+
+    for (let r = 0; r < visibleCount; r += 1) {
+      const rowIndex1 = r + 1;
+      const cellRow: (CatalogLetterFieldRow | null)[] = [];
+      const staticRow: (string | null)[] = [];
+      for (let c = 0; c < layout.headers.length; c += 1) {
+        let token: string | null = null;
+        if (r < templateCount) {
+          token = layout.rowTokens[r]?.[c] ?? null;
+        } else if (layout.repeatable) {
+          token = tokenForRepeatableRow(layout.rowPatterns[c], rowIndex1);
+        }
+
+        if (token) {
+          let field = findLetterFieldRowByToken(rows, token);
+          if (!field && layout.repeatable) {
+            const sectionLabel =
+              rows.find((row) => row.sectionLabel?.trim())?.sectionLabel?.trim() ||
+              titleHint;
+            field = syntheticLetterFieldRow(
+              token,
+              overrideValueForToken(overrides, token),
+              sectionLabel
+            );
+          } else if (field && overrides) {
+            const ov = overrideValueForToken(overrides, token);
+            if (ov !== "" || Object.prototype.hasOwnProperty.call(overrides, token)) {
+              field = { ...field, value: overrideValueForToken(overrides, token) };
+            }
+          }
+          if (field) usedIds.add(field.id);
+          cellRow.push(field);
+          staticRow.push(null);
+        } else {
+          cellRow.push(null);
+          // Serial column: always show 1..N for repeatable visible rows.
+          const templateStatic = layout.rowStaticText[r]?.[c] ?? null;
+          if (layout.repeatable && isSerialStaticText(templateStatic ?? "1")) {
+            staticRow.push(String(rowIndex1));
+          } else {
+            staticRow.push(templateStatic);
+          }
+        }
+      }
+      cells.push(cellRow);
+      staticCells.push(staticRow);
+    }
+
     const flatRows = cells
       .flat()
       .filter((row): row is CatalogLetterFieldRow => row != null);
-    if (!flatRows.length) continue;
+    // Repeatable grids still render with 1 empty row even when catalog rows missing.
+    if (!flatRows.length && !layout.repeatable) continue;
     for (const row of flatRows) usedIds.add(row.id);
     const title =
       flatRows.find((row) => row.sectionLabel?.trim())?.sectionLabel?.trim() ||
-      layout.titleHint ||
-      "Table";
+      titleHint;
+    // Hide template tokens for rows past visibleCount from leftover Field|Value lists.
+    if (layout.repeatable) {
+      for (let r = visibleCount; r < templateCount; r += 1) {
+        for (const token of layout.rowTokens[r] ?? []) {
+          const field = findLetterFieldRowByToken(rows, token);
+          if (field) usedIds.add(field.id);
+        }
+      }
+    }
     sections.push({
       title,
       rows: flatRows,
-      grid: { headers: layout.headers, cells },
+      grid: {
+        headers: layout.headers,
+        cells,
+        staticCells,
+        gridId: layout.id,
+        repeatable: layout.repeatable,
+        rowPatterns: layout.rowPatterns,
+        templateRowCount: templateCount,
+      },
     });
   }
 
@@ -979,6 +1395,399 @@ export function groupCatalogTokenGridFieldRows(
     sections.push(...groupCatalogLetterFieldRows(remaining));
   }
   return sections;
+}
+
+/**
+ * Shift override values after deleting repeatable row `deletedIndex1` (1-based).
+ * Returns a patch of token → value (including cleared last-row tokens).
+ */
+export function shiftRepeatableGridOverridesAfterDelete(
+  layout: CatalogTokenGridLayout,
+  deletedIndex1: number,
+  visibleCount: number,
+  overrides: Record<string, string>
+): Record<string, string> {
+  const patch: Record<string, string> = {};
+  if (!layout.repeatable || deletedIndex1 < 1 || deletedIndex1 > visibleCount) {
+    return patch;
+  }
+  for (let i = deletedIndex1; i < visibleCount; i += 1) {
+    for (const pattern of layout.rowPatterns) {
+      const dest = tokenForRepeatableRow(pattern, i);
+      const src = tokenForRepeatableRow(pattern, i + 1);
+      if (!dest || !src) continue;
+      const bareDest = dest.replace(/^\{\{|\}\}$/g, "");
+      const bareSrc = src.replace(/^\{\{|\}\}$/g, "");
+      const value = overrides[src] ?? overrides[bareSrc] ?? "";
+      patch[dest] = value;
+      patch[bareDest] = value;
+    }
+  }
+  for (const pattern of layout.rowPatterns) {
+    const last = tokenForRepeatableRow(pattern, visibleCount);
+    if (!last) continue;
+    const bare = last.replace(/^\{\{|\}\}$/g, "");
+    patch[last] = "";
+    patch[bare] = "";
+  }
+  return patch;
+}
+
+function rewriteRepeatableRowHtml(
+  rowHtml: string,
+  rowPatterns: (string | null)[],
+  fromIndex: number,
+  toIndex: number
+): string {
+  let next = rowHtml;
+  rowPatterns.forEach((pattern) => {
+    const fromToken = tokenForRepeatableRow(pattern, fromIndex);
+    const toToken = tokenForRepeatableRow(pattern, toIndex);
+    if (!fromToken || !toToken || fromToken === toToken) return;
+    next = next.split(fromToken).join(toToken);
+  });
+  // Serial / Sr cells: replace lone digit text nodes carefully inside first cells.
+  next = next.replace(
+    /(<(?:td|th)\b[^>]*>)(\s*)(\d{1,4})(\s*)(<\/(?:td|th)>)/i,
+    (_m, open: string, pre: string, digits: string, post: string, close: string) => {
+      if (!isSerialStaticText(digits)) return `${open}${pre}${digits}${post}${close}`;
+      return `${open}${pre}${toIndex}${post}${close}`;
+    }
+  );
+  return next;
+}
+
+function isTokenGridTableHtml(tableHtml: string): boolean {
+  if (/\bfee-table\b|\bmeta-table\b|\blabel-value-table\b|\bsubject-reference-table\b|\bsubject-table\b|\bsignature-table\b/i.test(
+    tableHtml.slice(0, 400)
+  )) {
+    return false;
+  }
+  if (!/<thead\b/i.test(tableHtml)) return false;
+  const headMatch = tableHtml.match(/<thead\b[^>]*>[\s\S]*?<\/thead>/i);
+  if (!headMatch) return false;
+  // Mirror isParticularsFormTable — finance Particulars|Details sheets are not token grids.
+  const headText = collapseHeaderLabel(
+    headMatch[0].replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ")
+  ).toLowerCase();
+  if (
+    headText.includes("particular") &&
+    (/\bdetails\b/.test(headText) ||
+      headText.includes("remark") ||
+      headText.includes("to be filled") ||
+      /\bamount\b/.test(headText))
+  ) {
+    return false;
+  }
+  const headerCells = (headMatch[0].match(/<(?:th|td)\b/gi) || []).length;
+  if (headerCells < 2) return false;
+  const withoutThead = tableHtml.replace(/<thead\b[^>]*>[\s\S]*?<\/thead>/gi, "");
+  const bodyRows = withoutThead.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) || [];
+  const dataRows = bodyRows.filter((row) => /<td\b/i.test(row));
+  const minTokensPerRow = headerCells >= 3 ? 1 : 2;
+  let tokenRows = 0;
+  for (const row of dataRows) {
+    const tokenCount = extractMustacheTokens(row).length;
+    if (tokenCount >= minTokensPerRow) tokenRows += 1;
+  }
+  return tokenRows >= 1;
+}
+
+function extractTableBodyDataRows(tableHtml: string): {
+  rows: string[];
+  before: string;
+  after: string;
+  tbodyOpen: string | null;
+} {
+  const theadMatch = tableHtml.match(/<thead\b[^>]*>[\s\S]*?<\/thead>/i);
+  const theadEnd = theadMatch
+    ? (theadMatch.index ?? 0) + theadMatch[0].length
+    : 0;
+  const afterThead = tableHtml.slice(theadEnd);
+  const tbodyOpenMatch = afterThead.match(/<tbody\b[^>]*>/i);
+  let work = afterThead;
+  let tbodyOpen: string | null = null;
+  let prefix = tableHtml.slice(0, theadEnd);
+  if (tbodyOpenMatch && tbodyOpenMatch.index != null) {
+    tbodyOpen = tbodyOpenMatch[0];
+    prefix += afterThead.slice(0, tbodyOpenMatch.index + tbodyOpen.length);
+    work = afterThead.slice(tbodyOpenMatch.index + tbodyOpen.length);
+  } else {
+    prefix = tableHtml.slice(0, theadEnd);
+    work = afterThead;
+  }
+  const rows: string[] = [];
+  const rowRe = /<tr\b[^>]*>[\s\S]*?<\/tr>/gi;
+  let match: RegExpExecArray | null;
+  const consumed: { start: number; end: number; html: string }[] = [];
+  while ((match = rowRe.exec(work)) !== null) {
+    if (!/<td\b/i.test(match[0])) continue;
+    consumed.push({
+      start: match.index,
+      end: match.index + match[0].length,
+      html: match[0],
+    });
+    rows.push(match[0]);
+  }
+  if (!rows.length) {
+    return { rows: [], before: tableHtml, after: "", tbodyOpen };
+  }
+  const first = consumed[0];
+  const last = consumed[consumed.length - 1];
+  const before = prefix + work.slice(0, first.start);
+  const after = work.slice(last.end);
+  return { rows, before, after, tbodyOpen };
+}
+
+function applyRepeatableCountsToTableHtml(
+  tableHtml: string,
+  layout: { rowPatterns: (string | null)[]; id: string },
+  visibleCount: number
+): string {
+  const extracted = extractTableBodyDataRows(tableHtml);
+  if (!extracted.rows.length) return tableHtml;
+  const rows = [...extracted.rows];
+  while (rows.length < visibleCount) {
+    const fromIndex = rows.length;
+    const toIndex = rows.length + 1;
+    const clone = rewriteRepeatableRowHtml(
+      rows[rows.length - 1],
+      layout.rowPatterns,
+      fromIndex,
+      toIndex
+    );
+    rows.push(clone);
+  }
+  const kept = rows.slice(0, visibleCount).map((row, idx) =>
+    rewriteRepeatableRowHtml(row, layout.rowPatterns, idx + 1, idx + 1).replace(
+      /(<(?:td|th)\b[^>]*>)(\s*)(\d{1,4})(\s*)(<\/(?:td|th)>)/i,
+      (_m, open: string, pre: string, digits: string, post: string, close: string) => {
+        if (!isSerialStaticText(digits)) return `${open}${pre}${digits}${post}${close}`;
+        // Only renumber when this column has no token pattern (serial col).
+        return `${open}${pre}${idx + 1}${post}${close}`;
+      }
+    )
+  );
+  // Prefer rewriting serial only on columns without patterns — rewriteRepeatableRowHtml
+  // already handles token swaps; force Sr on first numeric cell for kept rows:
+  const renumbered = kept.map((row, idx) => {
+    let done = false;
+    return row.replace(
+      /(<(?:td|th)\b[^>]*>)(\s*)(\d{1,4})(\s*)(<\/(?:td|th)>)/i,
+      (full, open: string, pre: string, digits: string, post: string, close: string) => {
+        if (done || !isSerialStaticText(digits)) return full;
+        // Skip if this cell also contains a mustache token.
+        if (/\{\{[A-Z0-9_]+\}\}/.test(full)) return full;
+        done = true;
+        return `${open}${pre}${idx + 1}${post}${close}`;
+      }
+    );
+  });
+  return `${extracted.before}${renumbered.join("")}${extracted.after}`;
+}
+
+/**
+ * Expand / trim repeatable token-grid tables in catalog HTML to match visible counts.
+ * Call before mustache replacement. Works in browser (DOMParser) and Node (string).
+ * Layouts must be from the same HTML parse order (`grid-0`, `grid-1`, …).
+ */
+export function applyRepeatableTokenGridRowCountsToHtml(
+  html: string,
+  layouts: Array<
+    Pick<CatalogTokenGridLayout, "id" | "repeatable" | "rowPatterns"> & {
+      rowTokens?: (string | null)[][];
+    }
+  >,
+  counts: Record<string, number> | null | undefined
+): string {
+  if (!html?.trim()) return html;
+  const repeatable = layouts.filter((l) => l.repeatable);
+  if (!repeatable.length) return html;
+
+  if (typeof DOMParser !== "undefined") {
+    let doc: Document;
+    try {
+      doc = new DOMParser().parseFromString(html, "text/html");
+    } catch {
+      return applyRepeatableTokenGridRowCountsToHtmlString(html, layouts, counts);
+    }
+    const tables = Array.from(doc.querySelectorAll("table")).filter(isTokenGridTable);
+    tables.forEach((table, tableIndex) => {
+      const layout = layouts.find((l) => l.id === `grid-${tableIndex}`);
+      if (!layout?.repeatable) return;
+      const visibleCount = Math.max(1, Math.floor(counts?.[layout.id] ?? 1));
+      const tbody = table.querySelector("tbody") ?? table;
+      const bodyRows = Array.from(tbody.querySelectorAll(":scope > tr")).filter(
+        (tr) => !tr.closest("thead") && tr.querySelector("td")
+      );
+      if (!bodyRows.length) return;
+
+      while (bodyRows.length < visibleCount) {
+        const templateRow = bodyRows[bodyRows.length - 1];
+        const nextIndex = bodyRows.length + 1;
+        const clone = templateRow.cloneNode(true) as Element;
+        const cells = directCellElements(clone);
+        cells.forEach((cell, col) => {
+          const pattern = layout.rowPatterns[col];
+          const nextToken = tokenForRepeatableRow(pattern, nextIndex);
+          if (nextToken) {
+            const htmlCell = cell.innerHTML || "";
+            const prevToken =
+              extractMustacheTokens(htmlCell)[0] ||
+              tokenForRepeatableRow(pattern, nextIndex - 1) ||
+              "";
+            if (prevToken) {
+              cell.innerHTML = htmlCell.split(prevToken).join(nextToken);
+            } else {
+              cell.innerHTML = `<span class="value-bold">${nextToken}</span>`;
+            }
+          } else if (isSerialStaticText(collapseHeaderLabel(cell.textContent ?? ""))) {
+            cell.textContent = String(nextIndex);
+            if (cell instanceof HTMLElement) {
+              cell.setAttribute("data-sr-index", String(nextIndex));
+            }
+          }
+        });
+        tbody.appendChild(clone);
+        bodyRows.push(clone);
+      }
+
+      for (let i = bodyRows.length - 1; i >= visibleCount; i -= 1) {
+        bodyRows[i]?.remove();
+      }
+      const kept = Array.from(tbody.querySelectorAll(":scope > tr")).filter(
+        (tr) => !tr.closest("thead") && tr.querySelector("td")
+      );
+      kept.forEach((tr, idx) => {
+        const cells = directCellElements(tr);
+        cells.forEach((cell, col) => {
+          if (layout.rowPatterns[col]) return;
+          if (isSerialStaticText(collapseHeaderLabel(cell.textContent ?? ""))) {
+            cell.textContent = String(idx + 1);
+          }
+        });
+      });
+    });
+
+    const root = doc.documentElement;
+    if (root?.outerHTML) {
+      const hasDoctype = /^\s*<!doctype/i.test(html);
+      return `${hasDoctype ? "<!DOCTYPE html>\n" : ""}${root.outerHTML}`;
+    }
+    return doc.body?.innerHTML ?? html;
+  }
+
+  return applyRepeatableTokenGridRowCountsToHtmlString(html, layouts, counts);
+}
+
+function applyRepeatableTokenGridRowCountsToHtmlString(
+  html: string,
+  layouts: Array<
+    Pick<CatalogTokenGridLayout, "id" | "repeatable" | "rowPatterns">
+  >,
+  counts: Record<string, number> | null | undefined
+): string {
+  const tableRe = /<table\b[^>]*>[\s\S]*?<\/table>/gi;
+  let gridIndex = -1;
+  return html.replace(tableRe, (tableHtml) => {
+    if (!isTokenGridTableHtml(tableHtml)) return tableHtml;
+    gridIndex += 1;
+    const layout = layouts.find((l) => l.id === `grid-${gridIndex}`);
+    if (!layout?.repeatable) return tableHtml;
+    const visibleCount = Math.max(1, Math.floor(counts?.[layout.id] ?? 1));
+    return applyRepeatableCountsToTableHtml(tableHtml, layout, visibleCount);
+  });
+}
+
+/**
+ * Node-safe: detect repeatable grids + rowPatterns from HTML when the client
+ * has not yet sent `__token_grid_repeatable_meta__` (first preview race).
+ */
+export function parseRepeatableTokenGridMetaFromHtml(
+  html: string
+): TokenGridRepeatableMeta[] {
+  if (!html?.trim()) return [];
+  const tableRe = /<table\b[^>]*>[\s\S]*?<\/table>/gi;
+  const meta: TokenGridRepeatableMeta[] = [];
+  let gridIndex = -1;
+  let match: RegExpExecArray | null;
+  while ((match = tableRe.exec(html)) !== null) {
+    const tableHtml = match[0];
+    if (!isTokenGridTableHtml(tableHtml)) continue;
+    gridIndex += 1;
+    const headMatch = tableHtml.match(/<thead\b[^>]*>[\s\S]*?<\/thead>/i);
+    if (!headMatch) continue;
+    const headerCells = (headMatch[0].match(/<(?:th|td)\b/gi) || []).length;
+    if (headerCells < 2) continue;
+    const withoutThead = tableHtml.replace(/<thead\b[^>]*>[\s\S]*?<\/thead>/gi, "");
+    const bodyRows = (withoutThead.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) || []).filter(
+      (row) => /<td\b/i.test(row)
+    );
+    const rowTokens: (string | null)[][] = [];
+    const rowStaticText: (string | null)[][] = [];
+    for (const rowHtml of bodyRows) {
+      const cellHtmls = rowHtml.match(/<(?:td|th)\b[^>]*>[\s\S]*?<\/(?:td|th)>/gi) || [];
+      const tokens: (string | null)[] = [];
+      const statics: (string | null)[] = [];
+      for (let c = 0; c < headerCells; c += 1) {
+        const cell = cellHtmls[c] || "";
+        const found = extractMustacheTokens(cell)[0] ?? null;
+        tokens.push(found);
+        if (found) {
+          statics.push(null);
+        } else {
+          const plain = collapseHeaderLabel(
+            cell.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ")
+          );
+          statics.push(plain || null);
+        }
+      }
+      if (tokens.some(Boolean)) {
+        rowTokens.push(tokens);
+        rowStaticText.push(statics);
+      }
+    }
+    if (rowTokens.length < 2) continue;
+    const { repeatable, rowPatterns } = analyzeRepeatableTokenGrid(
+      rowTokens,
+      rowStaticText
+    );
+    if (!repeatable) continue;
+    meta.push({
+      id: `grid-${gridIndex}`,
+      rowPatterns,
+      templateRowCount: rowTokens.length,
+    });
+  }
+  return meta;
+}
+
+/**
+ * Apply counts using meta embedded in preview fields (Node-safe path).
+ * Falls back to parsing the HTML when the client preview raced ahead of
+ * letter-field grid setup (no meta yet) so unused template rows still trim.
+ */
+export function applyRepeatableTokenGridRowCountsFromPreviewFields(
+  html: string,
+  fields: Record<string, string | undefined> | null | undefined
+): string {
+  const counts = parseTokenGridRowCountsDraft(
+    fields as Record<string, string> | null | undefined
+  );
+  let meta = parseTokenGridRepeatableMeta(
+    fields as Record<string, string> | null | undefined
+  );
+  if (!meta.length) {
+    meta = parseRepeatableTokenGridMetaFromHtml(html);
+  }
+  if (!meta.length) return html;
+  const layouts = meta.map((item) => ({
+    id: item.id,
+    repeatable: true as const,
+    rowPatterns: item.rowPatterns,
+  }));
+  // Missing count → 1 (initial Letter-fields UI default).
+  return applyRepeatableTokenGridRowCountsToHtml(html, layouts, counts);
 }
 
 function mirrorSrNoForLetterFieldRow(
@@ -1114,6 +1923,7 @@ export function applyCatalogFieldOverrides(
 ): void {
   if (!overrides) return;
   for (const [key, raw] of Object.entries(overrides)) {
+    if (isTokenGridInternalDraftKey(key)) continue;
     formValues[key] = raw;
   }
   if (!placeholders?.length) return;
@@ -1766,6 +2576,66 @@ function resolveConsultantNameByPlaceholderId(
   return row ? stringifyCatalogValue(row.name) : "";
 }
 
+/**
+ * Signature / affidavit “Place:” city from project address / planning authority.
+ * Prefers an explicit city named in property address or title (e.g. Mumbai).
+ */
+export function resolvePlaceFromProject(
+  project: CatalogProjectSource | null | undefined
+): string {
+  const info = project?.project_info ?? {};
+  const plot = project?.save_plot_details ?? {};
+  const haystack = [
+    info.propertyAddress,
+    info.title,
+    project?.title,
+    info.addressOfApplicant,
+    info.landmark,
+    plot.villageName,
+    plot.planningAuthority,
+  ]
+    .map((v) => String(v ?? "").trim())
+    .filter(Boolean)
+    .join("\n");
+
+  // Longer / more specific names first so “Navi Mumbai” wins over “Mumbai”.
+  const cities = [
+    "Navi Mumbai",
+    "Greater Mumbai",
+    "Mumbai Suburban",
+    "Mumbai",
+    "Thane",
+    "Pune",
+    "Nagpur",
+    "Nashik",
+    "Aurangabad",
+    "Kalyan",
+    "Vasai",
+    "Virar",
+    "Panvel",
+  ];
+  for (const city of cities) {
+    if (new RegExp(`\\b${city.replace(/\s+/g, "\\s+")}\\b`, "i").test(haystack)) {
+      return city === "Mumbai Suburban" || city === "Greater Mumbai" ? "Mumbai" : city;
+    }
+  }
+
+  const authority = String(plot.planningAuthority ?? "").trim().toUpperCase();
+  if (
+    authority === "BMC" ||
+    authority === "MCGM" ||
+    authority.includes("BRIHANMUMBAI") ||
+    authority.includes("MUNICIPAL CORPORATION OF GREATER")
+  ) {
+    return "Mumbai";
+  }
+  if (authority === "CIDCO") return "Navi Mumbai";
+  if (authority === "TMC" || authority.includes("THANE")) return "Thane";
+  if (authority === "PCMC" || authority.includes("PUNE")) return "Pune";
+
+  return "";
+}
+
 /** BMC To-block suburb/region label (City | Western | Eastern) from plot region or ward. */
 export function resolveSuburbFromPlotDetails(
   savePlotDetails: Record<string, unknown> | null | undefined
@@ -1950,6 +2820,10 @@ export function resolveCatalogPlaceholderValue(
     if (placeholder.id === "suburb" || placeholder.token === "{{SUBURB}}") {
       return resolveSuburbFromPlotDetails(project?.save_plot_details);
     }
+    // Affidavit / declaration Place: (city) from project address or authority.
+    if (placeholder.id === "place" || placeholder.token === "{{PLACE}}") {
+      return resolvePlaceFromProject(project);
+    }
     // Owner plot-area affidavit — words from numeric {{PLOT_AREA}} / grossPlotArea.
     if (placeholder.id === "plot_area_words" || placeholder.token === "{{PLOT_AREA_WORDS}}") {
       const area = stringifyCatalogValue(
@@ -2054,10 +2928,12 @@ export function resolveCatalogPlaceholderValue(
     ) {
       return resolveArchitectOrLsRegLabel(applicants);
     }
-    // Architect / L.S. registration no. (C.C. block — not the memo signer’s {{REG_NO}}).
+    // Architect / L.S. registration no. (C.C. block / Form 1 License No.).
     if (
       placeholder.id === "architect_ls_reg_no" ||
-      placeholder.token === "{{ARCHITECT_LS_REG_NO}}"
+      placeholder.token === "{{ARCHITECT_LS_REG_NO}}" ||
+      placeholder.id === "f1_license_no" ||
+      placeholder.token === "{{F1_LICENSE_NO}}"
     ) {
       const arch = findArchitectOrLsApplicant(applicants);
       if (!arch) return "";

@@ -122,8 +122,15 @@ import {
   groupCatalogLetterFieldRows,
   groupCatalogMirrorTableFieldRows,
   groupCatalogTokenGridFieldRows,
+  inferVisibleRepeatableRowCount,
   parseCatalogParticularsTableLayout,
   parseCatalogTokenGridLayouts,
+  parseTokenGridRowCountsDraft,
+  serializeTokenGridRowCountsDraft,
+  serializeTokenGridRepeatableMeta,
+  shiftRepeatableGridOverridesAfterDelete,
+  TOKEN_GRID_REPEATABLE_META_DRAFT_KEY,
+  TOKEN_GRID_ROW_COUNTS_DRAFT_KEY,
   particularsLabelForLetterFieldRow,
   referenceLabelForLetterFieldRow,
   type CatalogParticularsTableLayout,
@@ -2326,16 +2333,59 @@ export default function ApplicationDetailsPage() {
   const [particularsTableLayout, setParticularsTableLayout] =
     useState<CatalogParticularsTableLayout | null>(null);
   const [tokenGridLayouts, setTokenGridLayouts] = useState<CatalogTokenGridLayout[]>([]);
+  /** Visible body-row counts for repeatable token grids (`grid-0` → N). */
+  const [tokenGridRowCounts, setTokenGridRowCounts] = useState<Record<string, number>>({});
+  const tokenGridRowCountsRef = useRef<Record<string, number>>({});
+  /** Survives document tab switches within the session (draft blob may lack counts). */
+  const tokenGridRowCountsByDocRef = useRef<Record<string, Record<string, number>>>({});
+  const tokenGridLayoutsRef = useRef<CatalogTokenGridLayout[]>([]);
+  /** Session overrides for catalog Letter fields — applied to preview + PDF. */
+  const [letterFieldOverrides, setLetterFieldOverrides] = useState<Record<string, string>>({});
+  const letterFieldOverridesRef = useRef<Record<string, string>>({});
   const useMirrorTableLetterFields = useMemo(
     () => catalogDocumentUsesMirrorTableLetterFields(particularsTableLayout),
     [particularsTableLayout]
   );
   const detailsFieldSections = useMemo(() => {
-    if (useMirrorTableLetterFields && particularsTableLayout) {
-      return groupCatalogMirrorTableFieldRows(detailsFieldRows, particularsTableLayout);
+    const gridOpts = {
+      rowCounts: tokenGridRowCounts,
+      overrides: letterFieldOverrides,
+    };
+    const hasMirror =
+      useMirrorTableLetterFields && particularsTableLayout != null;
+    const hasGrids = tokenGridLayouts.length > 0;
+    if (hasMirror && hasGrids && particularsTableLayout) {
+      // Token grids (e.g. Form 1 Table B) first, then Sr-mirror rows (Table A),
+      // then leftover Date/Project/Signatory by section_label.
+      const gridSections = groupCatalogTokenGridFieldRows(
+        detailsFieldRows,
+        tokenGridLayouts,
+        gridOpts
+      ).filter((section) => section.grid);
+      const usedByGrid = new Set(
+        gridSections.flatMap((section) => section.rows.map((row) => row.id))
+      );
+      const remaining = detailsFieldRows.filter((row) => !usedByGrid.has(row.id));
+      const mirrorSections = groupCatalogMirrorTableFieldRows(
+        remaining,
+        particularsTableLayout
+      );
+      const srSections = mirrorSections.filter((section) => section.srNo != null);
+      const otherSections = mirrorSections.filter((section) => section.srNo == null);
+      return [...otherSections, ...srSections, ...gridSections];
     }
-    if (tokenGridLayouts.length > 0) {
-      return groupCatalogTokenGridFieldRows(detailsFieldRows, tokenGridLayouts);
+    if (hasMirror && particularsTableLayout) {
+      return groupCatalogMirrorTableFieldRows(
+        detailsFieldRows,
+        particularsTableLayout
+      );
+    }
+    if (hasGrids) {
+      return groupCatalogTokenGridFieldRows(
+        detailsFieldRows,
+        tokenGridLayouts,
+        gridOpts
+      );
     }
     return groupCatalogLetterFieldRows(detailsFieldRows);
   }, [
@@ -2343,16 +2393,68 @@ export default function ApplicationDetailsPage() {
     useMirrorTableLetterFields,
     particularsTableLayout,
     tokenGridLayouts,
+    tokenGridRowCounts,
+    letterFieldOverrides,
   ]);
   const [openFieldSections, setOpenFieldSections] = useState<Record<string, boolean>>({});
   /** Preview token click — open accordion then focus after paint. */
   const [pendingFocusLetterToken, setPendingFocusLetterToken] = useState<string | null>(
     null
   );
+  const prevCatalogDocumentIdRef = useRef<string | null>(null);
   useEffect(() => {
+    const prevId = prevCatalogDocumentIdRef.current;
+    if (prevId && Object.keys(tokenGridRowCountsRef.current).length > 0) {
+      tokenGridRowCountsByDocRef.current[prevId] = {
+        ...(tokenGridRowCountsByDocRef.current[prevId] ?? {}),
+        ...tokenGridRowCountsRef.current,
+      };
+    }
+    // Flush pending auto-save for the document we're leaving.
+    if (prevId && applicationId && autoDraftPersistTimerRef.current) {
+      clearTimeout(autoDraftPersistTimerRef.current);
+      autoDraftPersistTimerRef.current = null;
+      const existing = documentDraftsRef.current[prevId];
+      const wasSaved = existing?.status === "saved";
+      const fieldValues =
+        existing?.fieldValues && Object.keys(existing.fieldValues).length > 0
+          ? existing.fieldValues
+          : { ...letterFieldOverridesRef.current };
+      const sessionCounts = tokenGridRowCountsByDocRef.current[prevId];
+      if (sessionCounts && Object.keys(sessionCounts).length > 0) {
+        fieldValues[TOKEN_GRID_ROW_COUNTS_DRAFT_KEY] =
+          serializeTokenGridRowCountsDraft(sessionCounts);
+      }
+      void upsertApplicationDocumentDraft({
+        applicationId,
+        catalogDocumentId: prevId,
+        fieldValues,
+        status: "draft",
+        pdfPath: wasSaved ? null : existing?.pdfPath ?? null,
+      })
+        .then(() => {
+          rememberDocumentDraft({
+            applicationId,
+            catalogDocumentId: prevId,
+            fieldValues,
+            status: "draft",
+            pdfPath: wasSaved ? null : existing?.pdfPath ?? null,
+            updatedAt: new Date().toISOString(),
+          });
+        })
+        .catch((err) => {
+          console.error("Flush document draft on tab switch failed:", err);
+        });
+    }
+    prevCatalogDocumentIdRef.current = selectedCatalogDocumentId;
     setOpenFieldSections({});
     setParticularsTableLayout(null);
     setTokenGridLayouts([]);
+    tokenGridLayoutsRef.current = [];
+    // Counts restored from draft/session in the effect below — do not wipe the
+    // per-doc session map or left pane comes back as 1 while preview cache keeps N.
+    setTokenGridRowCounts({});
+    tokenGridRowCountsRef.current = {};
     setPendingFocusLetterToken(null);
   }, [selectedCatalogDocumentId]);
   const [detailsFieldsFallbackRows, setDetailsFieldsFallbackRows] = useState<PdfDetailsFieldRow[]>(
@@ -2363,15 +2465,14 @@ export default function ApplicationDetailsPage() {
   const [detailsFieldsError, setDetailsFieldsError] = useState<string | null>(null);
   /** Preview selection whose document has finished loading (including an error or notice). */
   const [previewReadyKey, setPreviewReadyKey] = useState<string | null>(null);
-  /** Session overrides for catalog Letter fields — applied to preview + PDF. */
-  const [letterFieldOverrides, setLetterFieldOverrides] = useState<Record<string, string>>({});
-  const letterFieldOverridesRef = useRef<Record<string, string>>({});
   const [documentDrafts, setDocumentDrafts] = useState<Record<string, ApplicationDocumentDraft>>({});
   const documentDraftsRef = useRef<Record<string, ApplicationDocumentDraft>>({});
   const [documentDraftsLoaded, setDocumentDraftsLoaded] = useState(false);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [isSubmittingApplication, setIsSubmittingApplication] = useState(false);
   const revertSavedDocumentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Debounced DB upsert of letter-field drafts (incl. repeatable row counts). */
+  const autoDraftPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const letterFieldsPreviewDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Drops stale letter/license preview results when a newer load starts. */
   const previewLoadRequestRef = useRef(0);
@@ -3064,6 +3165,9 @@ export default function ApplicationDetailsPage() {
           resolvedCatalogDocumentId,
           projectData?.application_urls
         );
+        // This request already invalidated in-flight loads via previewLoadRequestRef;
+        // those stale finally-blocks will not clear loading — do it here.
+        if (!stale()) setIsPreviewLoading(false);
         return;
       }
 
@@ -3120,7 +3224,7 @@ export default function ApplicationDetailsPage() {
             letterVariant: variant,
             catalogDocumentId: resolvedCatalogDocumentId,
             catalogDocument: knownCatalogDocumentEarly,
-            fieldOverrides: letterFieldOverridesRef.current,
+            fieldOverrides: letterFieldOverridesWithGridMeta(),
             // Letterheaded department forms (Document Checklist, etc.) need consultant
             // profile letterhead_url when letterhead_source is architect_or_ls / consultant.
             includeConsultantProfiles:
@@ -3303,7 +3407,7 @@ export default function ApplicationDetailsPage() {
               letterVariant: siblingVariant,
               catalogDocumentId: siblingDocId,
               catalogDocument: siblingCatalogDoc,
-              fieldOverrides: letterFieldOverridesRef.current,
+              fieldOverrides: letterFieldOverridesWithGridMeta(),
               includeConsultantProfiles,
             });
             if (stale()) return;
@@ -3615,8 +3719,41 @@ export default function ApplicationDetailsPage() {
   }, [letterFieldOverrides]);
 
   useEffect(() => {
+    tokenGridRowCountsRef.current = tokenGridRowCounts;
+  }, [tokenGridRowCounts]);
+
+  useEffect(() => {
+    tokenGridLayoutsRef.current = tokenGridLayouts;
+  }, [tokenGridLayouts]);
+
+  useEffect(() => {
     documentDraftsRef.current = documentDrafts;
   }, [documentDrafts]);
+
+  /** Merge row counts + repeatable meta into the draft/override blob for persist + preview. */
+  const letterFieldOverridesWithGridMeta = useCallback(
+    (overrides?: Record<string, string> | null) => {
+      const base = { ...(overrides ?? letterFieldOverridesRef.current) };
+      delete base[TOKEN_GRID_ROW_COUNTS_DRAFT_KEY];
+      delete base[TOKEN_GRID_REPEATABLE_META_DRAFT_KEY];
+      const layouts = tokenGridLayoutsRef.current;
+      const counts: Record<string, number> = { ...tokenGridRowCountsRef.current };
+      for (const layout of layouts) {
+        if (!layout.repeatable) continue;
+        if (counts[layout.id] == null) counts[layout.id] = 1;
+      }
+      if (Object.keys(counts).length > 0) {
+        base[TOKEN_GRID_ROW_COUNTS_DRAFT_KEY] =
+          serializeTokenGridRowCountsDraft(counts);
+      }
+      const metaJson = serializeTokenGridRepeatableMeta(layouts);
+      if (metaJson !== "[]") {
+        base[TOKEN_GRID_REPEATABLE_META_DRAFT_KEY] = metaJson;
+      }
+      return base;
+    },
+    []
+  );
 
   useEffect(() => {
     if (!isReadOnlyMode || !applicationId) {
@@ -3658,8 +3795,27 @@ export default function ApplicationDetailsPage() {
       docId && documentDraftsLoaded
         ? documentDraftsRef.current[docId]?.fieldValues ?? {}
         : {};
-    letterFieldOverridesRef.current = saved;
-    setLetterFieldOverrides(saved);
+    const savedCounts = parseTokenGridRowCountsDraft(saved);
+    const sessionCounts =
+      docId && tokenGridRowCountsByDocRef.current[docId]
+        ? tokenGridRowCountsByDocRef.current[docId]
+        : {};
+    const mergedCounts: Record<string, number> = { ...savedCounts };
+    for (const [gridId, n] of Object.entries(sessionCounts)) {
+      mergedCounts[gridId] = Math.max(mergedCounts[gridId] ?? 0, n);
+    }
+    const nextOverrides = { ...saved };
+    if (Object.keys(mergedCounts).length > 0) {
+      nextOverrides[TOKEN_GRID_ROW_COUNTS_DRAFT_KEY] =
+        serializeTokenGridRowCountsDraft(mergedCounts);
+    }
+    letterFieldOverridesRef.current = nextOverrides;
+    setLetterFieldOverrides(nextOverrides);
+    tokenGridRowCountsRef.current = mergedCounts;
+    setTokenGridRowCounts(mergedCounts);
+    if (docId) {
+      tokenGridRowCountsByDocRef.current[docId] = mergedCounts;
+    }
     setDetailsFieldsDocumentLabel(null);
   }, [selectedCatalogDocumentId, selectedApplication, documentDraftsLoaded]);
 
@@ -3747,16 +3903,66 @@ export default function ApplicationDetailsPage() {
             variantDoc ? catalogDocumentOptionLabel(variantDoc) : null
           );
           setParticularsTableLayout(parseCatalogParticularsTableLayout(templateHtml));
-          setTokenGridLayouts(parseCatalogTokenGridLayouts(templateHtml));
-          setDetailsFieldRows(
-            buildCatalogLetterFieldRows(
-              docPlaceholders,
-              mapped,
-              letterFieldOverridesRef.current,
-              projectData.save_plot_details?.plotBelongsTo
-            )
+          const grids = parseCatalogTokenGridLayouts(templateHtml);
+          tokenGridLayoutsRef.current = grids;
+          setTokenGridLayouts(grids);
+          const mappedRows = buildCatalogLetterFieldRows(
+            docPlaceholders,
+            mapped,
+            letterFieldOverridesRef.current,
+            projectData.save_plot_details?.plotBelongsTo
           );
+          setDetailsFieldRows(mappedRows);
+          const valueMap: Record<string, string> = {
+            ...mapped,
+            ...letterFieldOverridesRef.current,
+          };
+          for (const row of mappedRows) {
+            valueMap[row.token] = row.value;
+            if (row.legacyToken) valueMap[row.legacyToken] = row.value;
+          }
+          const savedCounts = parseTokenGridRowCountsDraft(
+            letterFieldOverridesRef.current
+          );
+          const liveCounts = tokenGridRowCountsRef.current;
+          const nextCounts: Record<string, number> = {
+            ...savedCounts,
+            ...liveCounts,
+          };
+          for (const layout of grids) {
+            if (!layout.repeatable) continue;
+            const inferred = inferVisibleRepeatableRowCount(layout, valueMap);
+            nextCounts[layout.id] = Math.max(
+              1,
+              savedCounts[layout.id] ?? 0,
+              liveCounts[layout.id] ?? 0,
+              inferred
+            );
+          }
+          tokenGridRowCountsRef.current = nextCounts;
+          setTokenGridRowCounts(nextCounts);
+          if (selectedCatalogDocumentId) {
+            const prevSession =
+              tokenGridRowCountsByDocRef.current[selectedCatalogDocumentId] ?? {};
+            const sessionMerged = { ...nextCounts };
+            for (const [gridId, n] of Object.entries(prevSession)) {
+              sessionMerged[gridId] = Math.max(sessionMerged[gridId] ?? 0, n);
+            }
+            tokenGridRowCountsByDocRef.current[selectedCatalogDocumentId] =
+              sessionMerged;
+            tokenGridRowCountsRef.current = sessionMerged;
+            setTokenGridRowCounts(sessionMerged);
+          }
+          // Keep counts in the override blob for the next draft/preview round-trip.
+          letterFieldOverridesRef.current = letterFieldOverridesWithGridMeta(
+            letterFieldOverridesRef.current
+          );
+          setLetterFieldOverrides(letterFieldOverridesRef.current);
           setDetailsFieldsFallbackRows([]);
+          // Do not call loadPreviewContent here — it races the side-preview effect,
+          // cancels in-flight requests, and can leave isPreviewLoading stuck true.
+          // Unused repeatable rows are trimmed in /api/application-preview-html
+          // (HTML parse fallback when client meta is not yet attached).
           return;
         }
 
@@ -3779,6 +3985,9 @@ export default function ApplicationDetailsPage() {
         setDetailsFieldsDocumentLabel(null);
         setParticularsTableLayout(null);
         setTokenGridLayouts([]);
+        tokenGridLayoutsRef.current = [];
+        tokenGridRowCountsRef.current = {};
+        setTokenGridRowCounts({});
         setDetailsFieldRows([]);
         setDetailsFieldsFallbackRows(
           buildDetailsFieldRowsForUi(ctx.fieldMapping, ctx.templateType, ctx.previewSource)
@@ -3791,6 +4000,9 @@ export default function ApplicationDetailsPage() {
           setDetailsFieldsDocumentLabel(null);
           setParticularsTableLayout(null);
           setTokenGridLayouts([]);
+          tokenGridLayoutsRef.current = [];
+          tokenGridRowCountsRef.current = {};
+          setTokenGridRowCounts({});
           setDetailsFieldRows([]);
           setDetailsFieldsFallbackRows([]);
         }
@@ -3906,13 +4118,43 @@ export default function ApplicationDetailsPage() {
     });
   };
 
+  /** Silent debounced upsert so row counts / letter fields survive across days. */
+  const scheduleAutoPersistDocumentDraft = (catalogDocumentId: string) => {
+    if (!applicationId || !isReadOnlyMode) return;
+    if (applicationWorkflowStage !== "draft") return;
+    if (autoDraftPersistTimerRef.current) {
+      clearTimeout(autoDraftPersistTimerRef.current);
+    }
+    autoDraftPersistTimerRef.current = setTimeout(() => {
+      autoDraftPersistTimerRef.current = null;
+      const docId = catalogDocumentId;
+      if (!docId || !applicationId) return;
+      const existing = documentDraftsRef.current[docId];
+      // Editing a previously saved PDF moves it back to draft (no pdf path).
+      const wasSaved = existing?.status === "saved";
+      void persistDocumentDraft(
+        docId,
+        "draft",
+        wasSaved ? null : existing?.pdfPath ?? null,
+        letterFieldOverridesWithGridMeta()
+      ).catch((err) => {
+        console.error("Auto-save document draft failed:", err);
+      });
+    }, 800);
+  };
+
   const commitLetterFieldOverrides = (
     patch: Record<string, string>,
     rowUpdates?: Array<{ id: string; value: string }>
   ) => {
-    const nextOverrides = { ...letterFieldOverridesRef.current, ...patch };
-    letterFieldOverridesRef.current = nextOverrides;
-    setLetterFieldOverrides(nextOverrides);
+    // Keep row-count / layout meta inside the override blob so fields reload
+    // and draft restore cannot wipe visible repeatable rows back to 1.
+    const withMeta = letterFieldOverridesWithGridMeta({
+      ...letterFieldOverridesRef.current,
+      ...patch,
+    });
+    letterFieldOverridesRef.current = withMeta;
+    setLetterFieldOverrides(withMeta);
     // Field edits make cached Appointment/Acceptance HTML stale.
     clearLetterPreviewHtmlCache();
     if (rowUpdates?.length) {
@@ -3924,25 +4166,25 @@ export default function ApplicationDetailsPage() {
       );
     }
     const docId = selectedCatalogDocumentId;
+    if (docId) {
+      tokenGridRowCountsByDocRef.current[docId] = {
+        ...tokenGridRowCountsRef.current,
+      };
+    }
     const existing = docId ? documentDraftsRef.current[docId] : undefined;
-    if (docId && applicationId && existing?.status === "saved") {
+    // Always keep in-memory draft fieldValues (incl. row counts) so tab switches
+    // restore the left pane — and debounce a DB upsert for next-day resume.
+    if (docId && applicationId) {
+      const wasSaved = existing?.status === "saved";
       rememberDocumentDraft({
-        ...existing,
-        status: "draft",
-        pdfPath: null,
-        fieldValues: { ...nextOverrides },
+        applicationId,
+        catalogDocumentId: docId,
+        fieldValues: withMeta,
+        status: wasSaved ? "draft" : existing?.status ?? "draft",
+        pdfPath: wasSaved ? null : existing?.pdfPath ?? null,
+        updatedAt: new Date().toISOString(),
       });
-      if (revertSavedDocumentTimerRef.current) {
-        clearTimeout(revertSavedDocumentTimerRef.current);
-      }
-      revertSavedDocumentTimerRef.current = setTimeout(() => {
-        revertSavedDocumentTimerRef.current = null;
-        void persistDocumentDraft(docId, "draft", null, {
-          ...letterFieldOverridesRef.current,
-        }).catch((err) => {
-          console.error("Failed to move document back to draft:", err);
-        });
-      }, 700);
+      scheduleAutoPersistDocumentDraft(docId);
     }
     schedulePreviewRefreshForLetterFields();
   };
@@ -3951,6 +4193,50 @@ export default function ApplicationDetailsPage() {
     const patch: Record<string, string> = { [row.token]: nextValue };
     if (row.legacyToken) patch[row.legacyToken] = nextValue;
     commitLetterFieldOverrides(patch, [{ id: row.id, value: nextValue }]);
+  };
+
+  const commitTokenGridRowCounts = (nextCounts: Record<string, number>) => {
+    tokenGridRowCountsRef.current = nextCounts;
+    setTokenGridRowCounts(nextCounts);
+    const docId = selectedCatalogDocumentId;
+    if (docId) {
+      tokenGridRowCountsByDocRef.current[docId] = { ...nextCounts };
+    }
+    commitLetterFieldOverrides({});
+  };
+
+  const handleAddRepeatableGridRow = (gridId: string) => {
+    const current = Math.max(
+      1,
+      tokenGridRowCounts[gridId] ?? 0,
+      tokenGridRowCountsRef.current[gridId] ?? 0
+    );
+    commitTokenGridRowCounts({
+      ...tokenGridRowCountsRef.current,
+      ...tokenGridRowCounts,
+      [gridId]: current + 1,
+    });
+  };
+
+  const handleDeleteRepeatableGridRow = (gridId: string, rowIndex0: number) => {
+    const layout = tokenGridLayouts.find((item) => item.id === gridId);
+    if (!layout?.repeatable) return;
+    const visibleCount = tokenGridRowCountsRef.current[gridId] ?? 1;
+    if (visibleCount <= 1) return;
+    const deletedIndex1 = rowIndex0 + 1;
+    const shiftPatch = shiftRepeatableGridOverridesAfterDelete(
+      layout,
+      deletedIndex1,
+      visibleCount,
+      letterFieldOverridesRef.current
+    );
+    const nextCounts = {
+      ...tokenGridRowCountsRef.current,
+      [gridId]: visibleCount - 1,
+    };
+    tokenGridRowCountsRef.current = nextCounts;
+    setTokenGridRowCounts(nextCounts);
+    commitLetterFieldOverrides(shiftPatch);
   };
 
   /** Preview click on `{{TOKEN}}` / stamped value → open accordion + focus left input. */
@@ -4742,7 +5028,7 @@ export default function ApplicationDetailsPage() {
         applicationNo,
         applicationCreatedAt,
         projectId,
-        fieldOverrides: letterFieldOverridesRef.current,
+        fieldOverrides: letterFieldOverridesWithGridMeta(),
       };
 
       const { fields, previewSource, templateType } = await buildApplicationPreviewContext({
@@ -5332,7 +5618,7 @@ export default function ApplicationDetailsPage() {
             documentId: selectedCatalogDocumentId,
             letterVariant,
           }),
-          fieldOverrides: letterFieldOverridesRef.current,
+          fieldOverrides: letterFieldOverridesWithGridMeta(),
         });
         previewPdfContextRef.current = {
           fields: built.fields,
@@ -5381,9 +5667,12 @@ export default function ApplicationDetailsPage() {
       });
       const pdfPath = uploaded.storagePath ?? `${typeSlug}/${documentSlug}/${projectId}.pdf`;
       // Show saved PDF immediately; draft row write can finish in parallel.
-      const persistPromise = persistDocumentDraft(catalogDoc.id, "saved", pdfPath, {
-        ...letterFieldOverridesRef.current,
-      });
+      const persistPromise = persistDocumentDraft(
+        catalogDoc.id,
+        "saved",
+        pdfPath,
+        letterFieldOverridesWithGridMeta()
+      );
       setPdfSavedForCurrentPreview(true);
       setSavePdfMessage("Document saved.");
 
@@ -5464,9 +5753,12 @@ export default function ApplicationDetailsPage() {
         clearTimeout(revertSavedDocumentTimerRef.current);
         revertSavedDocumentTimerRef.current = null;
       }
-      await persistDocumentDraft(selectedCatalogDocumentId, "draft", null, {
-        ...letterFieldOverridesRef.current,
-      });
+      await persistDocumentDraft(
+        selectedCatalogDocumentId,
+        "draft",
+        null,
+        letterFieldOverridesWithGridMeta()
+      );
       setSavePdfMessage("Draft saved.");
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Failed to save draft.";
@@ -5477,6 +5769,29 @@ export default function ApplicationDetailsPage() {
   };
 
   const activeCatalogDocuments = catalogDocuments.filter((doc) => doc.is_active);
+  const hiddenRepeatableTokens = useMemo(() => {
+    const hidden = new Set<string>();
+    for (const layout of tokenGridLayouts) {
+      if (!layout.repeatable) continue;
+      const visible = tokenGridRowCounts[layout.id] ?? 1;
+      for (let r = visible; r < layout.rowTokens.length; r += 1) {
+        for (const token of layout.rowTokens[r] ?? []) {
+          if (!token) continue;
+          hidden.add(token);
+          hidden.add(token.replace(/^\{\{|\}\}$/g, ""));
+        }
+      }
+    }
+    return hidden;
+  }, [tokenGridLayouts, tokenGridRowCounts]);
+  const letterFieldFilled = (row: CatalogLetterFieldRow) => {
+    if (row.readOnly) return true;
+    const bare = row.token.replace(/^\{\{|\}\}$/g, "");
+    if (hiddenRepeatableTokens.has(row.token) || hiddenRepeatableTokens.has(bare)) {
+      return true;
+    }
+    return row.value.trim().length > 0;
+  };
   const canSaveDocument =
     applicationWorkflowStage === "draft" &&
     previewDocKind !== "license" &&
@@ -5485,7 +5800,13 @@ export default function ApplicationDetailsPage() {
     !detailsFieldsError &&
     (detailsFieldRows.length === 0
       ? detailsFieldsFallbackRows.every((row) => row.value.trim().length > 0)
-      : detailsFieldRows.every((row) => row.readOnly || row.value.trim().length > 0));
+      : detailsFieldRows.every(letterFieldFilled) &&
+        detailsFieldSections.every((section) => {
+          if (!section.grid?.repeatable) return true;
+          return section.grid.cells
+            .flat()
+            .every((cell) => !cell || letterFieldFilled(cell));
+        }));
   const currentDocumentDraft = selectedCatalogDocumentId
     ? documentDrafts[selectedCatalogDocumentId]
     : undefined;
@@ -5946,8 +6267,12 @@ export default function ApplicationDetailsPage() {
                 const sectionKey = `${section.title}-${sectionIndex}`;
                 const open = openFieldSections[sectionKey] ?? sectionIndex === 0;
                 const sectionGrid = section.grid;
+                // Mirror Particulars|To be filled only for Sr-grouped rows from the
+                // document table — Date/Project/Signatory stay Field|Value.
                 const useSectionMirror =
-                  useMirrorTableLetterFields && !sectionGrid;
+                  useMirrorTableLetterFields &&
+                  !sectionGrid &&
+                  section.srNo != null;
                 const mirrorRows = useSectionMirror
                   ? buildCatalogMirrorFieldRows(section.rows)
                   : [];
@@ -6026,7 +6351,8 @@ export default function ApplicationDetailsPage() {
                             scope="col"
                             title={header}
                             className={`border-b border-slate-200 bg-slate-100 px-2 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600 ${
-                              headerIndex < sectionGrid.headers.length - 1
+                              headerIndex < sectionGrid.headers.length - 1 ||
+                              sectionGrid.repeatable
                                 ? "border-r"
                                 : ""
                             }`}
@@ -6036,6 +6362,14 @@ export default function ApplicationDetailsPage() {
                             </span>
                           </th>
                         ))}
+                        {sectionGrid.repeatable && sectionGrid.gridId ? (
+                          <th
+                            scope="col"
+                            className="w-10 border-b border-slate-200 bg-slate-100 px-1 py-2 text-center text-[10px] font-semibold uppercase tracking-wider text-slate-500"
+                          >
+                            <span className="sr-only">Remove row</span>
+                          </th>
+                        ) : null}
                       </tr>
                     </thead>
                     <tbody>
@@ -6044,14 +6378,20 @@ export default function ApplicationDetailsPage() {
                           key={`${sectionKey}-r-${rowIndex}`}
                           className={rowIndex % 2 === 0 ? "bg-white" : "bg-slate-50/70"}
                         >
-                          {cellRow.map((row, colIndex) => (
+                          {cellRow.map((row, colIndex) => {
+                            const staticText =
+                              sectionGrid.staticCells?.[rowIndex]?.[colIndex]?.trim() ||
+                              "";
+                            return (
                             <td
                               key={
                                 row?.id ??
                                 `${sectionKey}-c-${rowIndex}-${colIndex}`
                               }
                               className={`border-b border-slate-200 p-1.5 align-top ${
-                                colIndex < cellRow.length - 1 ? "border-r" : ""
+                                colIndex < cellRow.length - 1 || sectionGrid.repeatable
+                                  ? "border-r"
+                                  : ""
                               }`}
                             >
                               {row ? (
@@ -6079,26 +6419,100 @@ export default function ApplicationDetailsPage() {
                                   }
                                   className={inputClass(row.readOnly)}
                                 />
+                              ) : staticText ? (
+                                <span className="block px-2 py-1.5 text-center text-sm font-medium text-slate-700">
+                                  {staticText}
+                                </span>
                               ) : (
                                 <span className="px-2 py-1.5 text-sm text-slate-300">—</span>
                               )}
                             </td>
-                          ))}
+                            );
+                          })}
+                          {sectionGrid.repeatable && sectionGrid.gridId ? (
+                            <td className="border-b border-slate-200 p-1 align-middle text-center">
+                              <button
+                                type="button"
+                                disabled={sectionGrid.cells.length <= 1}
+                                onClick={() =>
+                                  handleDeleteRepeatableGridRow(
+                                    sectionGrid.gridId!,
+                                    rowIndex
+                                  )
+                                }
+                                aria-label={`Remove row ${rowIndex + 1}`}
+                                title={
+                                  sectionGrid.cells.length <= 1
+                                    ? "At least one row is required"
+                                    : "Remove row"
+                                }
+                                className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-500"
+                              >
+                                <svg
+                                  viewBox="0 0 20 20"
+                                  className="h-3.5 w-3.5"
+                                  aria-hidden="true"
+                                >
+                                  <path
+                                    d="M6 6l8 8M14 6l-8 8"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="1.8"
+                                    strokeLinecap="round"
+                                  />
+                                </svg>
+                              </button>
+                            </td>
+                          ) : null}
                         </tr>
                       ))}
                     </tbody>
                   </table>
+                  {sectionGrid.repeatable && sectionGrid.gridId ? (
+                    <div className="border-t border-slate-100 px-2 py-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleAddRepeatableGridRow(sectionGrid.gridId!)
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-brand-navy transition-colors hover:border-brand-blue hover:bg-slate-50"
+                      >
+                        <span aria-hidden="true" className="text-sm leading-none">
+                          +
+                        </span>
+                        Add row
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
                 ) : useSectionMirror ? (
                 <div className="min-w-0 overflow-x-hidden">
                   <table className="w-full table-fixed border-collapse text-left">
                     <colgroup>
-                      <col className={particularsTableLayout?.hasReferenceColumn ? "w-[28%]" : "w-[36%]"} />
+                      <col
+                        className={
+                          particularsTableLayout?.hasReferenceColumn
+                            ? "w-[28%]"
+                            : particularsTableLayout?.hasRemarksColumn === false
+                              ? "w-[42%]"
+                              : "w-[36%]"
+                        }
+                      />
                       {particularsTableLayout?.hasReferenceColumn ? (
                         <col className="w-[22%]" />
                       ) : null}
-                      <col className={particularsTableLayout?.hasReferenceColumn ? "w-[28%]" : "w-[40%]"} />
-                      <col className="w-[22%]" />
+                      <col
+                        className={
+                          particularsTableLayout?.hasReferenceColumn
+                            ? "w-[28%]"
+                            : particularsTableLayout?.hasRemarksColumn === false
+                              ? "w-[58%]"
+                              : "w-[40%]"
+                        }
+                      />
+                      {particularsTableLayout?.hasRemarksColumn === false ? null : (
+                        <col className="w-[22%]" />
+                      )}
                     </colgroup>
                     <thead className="sticky top-0 z-[1]">
                       <tr className="bg-slate-100">
@@ -6118,16 +6532,22 @@ export default function ApplicationDetailsPage() {
                         ) : null}
                         <th
                           scope="col"
-                          className="border-b border-r border-slate-200 bg-slate-100 px-2 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600"
+                          className={`border-b bg-slate-100 px-2 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600 ${
+                            particularsTableLayout?.hasRemarksColumn === false
+                              ? ""
+                              : "border-r border-slate-200"
+                          }`}
                         >
                           To be filled
                         </th>
-                        <th
-                          scope="col"
-                          className="border-b border-slate-200 bg-slate-100 px-2 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600"
-                        >
-                          Remarks
-                        </th>
+                        {particularsTableLayout?.hasRemarksColumn === false ? null : (
+                          <th
+                            scope="col"
+                            className="border-b border-slate-200 bg-slate-100 px-2 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-600"
+                          >
+                            Remarks
+                          </th>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
@@ -6193,7 +6613,13 @@ export default function ApplicationDetailsPage() {
                                 </span>
                               </td>
                             ) : null}
-                            <td className="border-b border-r border-slate-200 p-1.5 align-top">
+                            <td
+                              className={`border-b p-1.5 align-top ${
+                                particularsTableLayout?.hasRemarksColumn === false
+                                  ? "border-slate-200"
+                                  : "border-r border-slate-200"
+                              }`}
+                            >
                               <textarea
                                 data-letter-field-token={row.token}
                                 value={row.value}
@@ -6215,29 +6641,31 @@ export default function ApplicationDetailsPage() {
                                 className={inputClass(row.readOnly)}
                               />
                             </td>
-                            <td className="border-b border-slate-200 p-1.5 align-top">
-                              <textarea
-                                data-letter-field-token={mirror.remarksToken}
-                                value={remarksValue}
-                                readOnly={remarksReadOnly}
-                                rows={1}
-                                ref={autosizeTextArea}
-                                onChange={(e) => {
-                                  autosizeTextArea(e.currentTarget);
-                                  if (!remarksReadOnly) {
-                                    handleMirrorRemarksChange(
-                                      mirror.remarksToken,
-                                      e.target.value,
-                                      mirror.remarks
-                                    );
-                                  }
-                                }}
-                                placeholder="—"
-                                aria-label={`Remarks for ${row.label}`}
-                                aria-readonly={remarksReadOnly || undefined}
-                                className={inputClass(remarksReadOnly)}
-                              />
-                            </td>
+                            {particularsTableLayout?.hasRemarksColumn === false ? null : (
+                              <td className="border-b border-slate-200 p-1.5 align-top">
+                                <textarea
+                                  data-letter-field-token={mirror.remarksToken}
+                                  value={remarksValue}
+                                  readOnly={remarksReadOnly}
+                                  rows={1}
+                                  ref={autosizeTextArea}
+                                  onChange={(e) => {
+                                    autosizeTextArea(e.currentTarget);
+                                    if (!remarksReadOnly) {
+                                      handleMirrorRemarksChange(
+                                        mirror.remarksToken,
+                                        e.target.value,
+                                        mirror.remarks
+                                      );
+                                    }
+                                  }}
+                                  placeholder="—"
+                                  aria-label={`Remarks for ${row.label}`}
+                                  aria-readonly={remarksReadOnly || undefined}
+                                  className={inputClass(remarksReadOnly)}
+                                />
+                              </td>
+                            )}
                           </tr>
                         );
                       })}

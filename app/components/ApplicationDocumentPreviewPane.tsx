@@ -160,6 +160,7 @@ const ApplicationDocumentPreviewPane = forwardRef<
       const page = doc.querySelector(".pagedjs_page") as HTMLElement | null;
 
       // Fit sheet width into the pane (landscape CFO is ~297mm — without this it looks huge).
+      let zoomFactor = 1;
       if (pages && page) {
         const available = Math.max(0, frame.clientWidth - 24);
         // offsetWidth stays the unscaled sheet width, so don't divide by the current zoom.
@@ -171,6 +172,7 @@ const ApplicationDocumentPreviewPane = forwardRef<
         if (applied !== nextZoom && Math.abs(Number(applied || "1") - next) > 0.01) {
           pages.style.zoom = nextZoom;
         }
+        zoomFactor = Number(pages.style.zoom || "1") || 1;
       }
 
       // All HTML previews: viewport-sized iframe + scroll inside the document.
@@ -181,10 +183,23 @@ const ApplicationDocumentPreviewPane = forwardRef<
       doc.documentElement.style.setProperty("overflow-x", "hidden", "important");
       doc.documentElement.style.setProperty("overflow-y", "auto", "important");
       doc.documentElement.style.setProperty("height", "auto", "important");
+      doc.documentElement.style.setProperty("max-height", "none", "important");
       if (doc.body) {
         doc.body.style.setProperty("overflow-x", "hidden", "important");
         doc.body.style.setProperty("overflow-y", "auto", "important");
         doc.body.style.setProperty("height", "auto", "important");
+        doc.body.style.setProperty("max-height", "none", "important");
+        /*
+         * Chrome CSS zoom shrinks scrollHeight below the painted sheet, so the
+         * letterhead footer on 1-page docs sits past max scroll (2-page docs still
+         * show page-1 footer between sheets). Pad by the unscaled remainder.
+         */
+        if (pages && zoomFactor > 0 && zoomFactor < 0.999) {
+          const pad = Math.ceil(pages.offsetHeight * (1 - zoomFactor)) + 32;
+          doc.body.style.setProperty("padding-bottom", `${pad}px`, "important");
+        } else {
+          doc.body.style.removeProperty("padding-bottom");
+        }
       }
       if (pages && observer) {
         try {
