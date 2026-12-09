@@ -32,6 +32,7 @@
     "@sparticuz/chromium": "^148.0.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.86.0",
+    "@velipso/polybool": "^1.1.1",
     "ai": "^7.0.55",
     "canvas": "^3.2.0",
     "docx-pdf-converter": "^1.2.2",
