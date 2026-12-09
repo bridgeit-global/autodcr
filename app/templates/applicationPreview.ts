@@ -3238,7 +3238,7 @@ function injectPaginatedStyles(
   .pagedjs_page_content > p,
   .pagedjs_page_content .page > p,
   .pagedjs_page_content main.page > p {
-    margin: 0 !important;
+    margin: 0 0 4px !important;
     line-height: 1.5 !important;
     text-align: justify !important;
     text-justify: inter-word !important;
@@ -3335,6 +3335,7 @@ function injectPaginatedStyles(
   .pagedjs_page_content .letter-dense .signer-role,
   .pagedjs_page_content .letter-dense .architect-block .meta-line,
   .pagedjs_page_content .letter-dense .consultant-block .meta-line {
+    margin: 0 !important;
     line-height: 1.25 !important;
   }
   .pagedjs_page_content .letter-dense .subject-reference-table {

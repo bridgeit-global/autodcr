@@ -413,8 +413,11 @@ function replaceTemplateTokens(
     .sort(([a], [b]) => b.length - a.length);
   for (const [key, raw] of entries) {
     const safeRaw = raw ?? "";
-    const escaped = escapeHtml(safeRaw);
     const isMustache = key.startsWith("{{") && key.endsWith("}}");
+    // Empty mustache overrides must not wipe {{TOKEN}} — left pane Field names
+    // and preview should stay aligned (e.g. Partner org row 2).
+    if (isMustache && !safeRaw.trim()) continue;
+    const escaped = escapeHtml(safeRaw);
     const token = isMustache ? key : key.startsWith("$") ? key : `$${key}`;
     out = out.split(token).join(escaped);
     // Then replace whitespace-variant tokens often produced by Word HTML exports.

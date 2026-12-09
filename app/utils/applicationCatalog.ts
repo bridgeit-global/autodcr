@@ -341,7 +341,12 @@ export function buildCatalogLetterFieldRows(
       token: ph.token,
       legacyToken,
       // Field column = template token so left pane matches preview `{{…}}` names.
-      label: ph.token?.trim() || ph.label?.trim() || ph.id,
+      // Prefer mustache; if token is blank, derive `{{ID}}` so Place never shows empty.
+      label:
+        ph.token?.trim() ||
+        (ph.id?.trim() ? `{{${ph.id.trim().toUpperCase()}}}` : "") ||
+        ph.label?.trim() ||
+        ph.id,
       value,
       required: ph.required,
       uiGroup: ph.ui_group,
