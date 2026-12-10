@@ -16,6 +16,10 @@ export type SectionSaveSlot = {
   label: "Save section" | "Section saved" | string;
   saved: boolean;
   disabled?: boolean;
+  /** Optional skip-AI action (e.g. Project Library when OpenRouter credits are unavailable). */
+  onGoAhead?: () => void | Promise<void>;
+  goAheadLabel?: string;
+  goAheadDisabled?: boolean;
 } | null;
 
 type SectionSaveSlotContextValue = {

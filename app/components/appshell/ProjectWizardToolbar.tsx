@@ -174,6 +174,20 @@ export default function ProjectWizardToolbar({
             {sectionSave.label}
           </button>
         )}
+        {sectionSave?.onGoAhead && (
+          <button
+            type="button"
+            onClick={() => void sectionSave.onGoAhead?.()}
+            disabled={sectionSave.goAheadDisabled || sectionSave.disabled}
+            className={`inline-flex min-h-10 items-center rounded-lg border border-brand-blue px-5 text-sm font-semibold text-brand-blue transition-colors hover:bg-blue-50 ${
+              sectionSave.goAheadDisabled || sectionSave.disabled
+                ? "cursor-not-allowed opacity-70"
+                : ""
+            }`}
+          >
+            {sectionSave.goAheadLabel ?? "Go ahead"}
+          </button>
+        )}
         {isSubmittedProject ? (
           <button
             type="button"

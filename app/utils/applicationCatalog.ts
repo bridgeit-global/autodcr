@@ -663,14 +663,8 @@ function isParticularsFormTable(table: Element): boolean {
     head.includes("to be filled") || head.includes("filled by architect");
   const hasDetailsFill =
     /\bdetails\b/.test(head) && !head.includes("particulars details");
-  const hasAmountFill =
-    /\bamount\b/.test(head) ||
-    head.includes("estimated cost") ||
-    head.includes("actual cost");
   const hasReference = /\breference\b/.test(head);
   const hasSrMarkedCells = Boolean(table.querySelector("td.sr, th.sr"));
-  const headRow = table.querySelector("thead tr") ?? table.querySelector("tr");
-  const colCount = headRow ? directCellElements(headRow).length : 0;
   // CFO form: Particulars + Remarks + (fill column | reference | td.sr markers)
   if (
     hasParticulars &&
@@ -679,21 +673,16 @@ function isParticularsFormTable(table: Element): boolean {
   ) {
     return true;
   }
-  // MahaRERA finance: Particulars + Details / To be filled (no Remarks)
+  // MahaRERA finance: Particulars + Details / To be filled (no Remarks).
+  // Do not use td.sr / Amount alone — Quarterly Form 2/3 cost tables must stay
+  // token grids (same left-pane TABLE UI as Form 1).
   if (
     hasParticulars &&
     !hasRemarks &&
-    (hasFillByArchitect || hasDetailsFill || hasSrMarkedCells)
+    (hasFillByArchitect || hasDetailsFill)
   ) {
     return true;
   }
-  // Quarterly Form 2/3: Sr + Particulars + single Amount/Cost column only
-  // (skip multi-cost grids like Form 3 Table F with Estimated/Proposed/Actual).
-  if (hasParticulars && !hasRemarks && hasAmountFill && colCount === 3) {
-    return true;
-  }
-  // Marked Sr cells + particulars (even if header wording varies)
-  if (hasSrMarkedCells && hasParticulars) return true;
   return false;
 }
 
@@ -1471,7 +1460,8 @@ function isTokenGridTableHtml(tableHtml: string): boolean {
   if (!/<thead\b/i.test(tableHtml)) return false;
   const headMatch = tableHtml.match(/<thead\b[^>]*>[\s\S]*?<\/thead>/i);
   if (!headMatch) return false;
-  // Mirror isParticularsFormTable — finance Particulars|Details sheets are not token grids.
+  // Mirror isParticularsFormTable — finance Particulars|Details / Remarks sheets
+  // are not token grids. Amount/Estimated Cost tables (Quarterly Form 2/3) stay grids.
   const headText = collapseHeaderLabel(
     headMatch[0].replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ")
   ).toLowerCase();
@@ -1479,8 +1469,7 @@ function isTokenGridTableHtml(tableHtml: string): boolean {
     headText.includes("particular") &&
     (/\bdetails\b/.test(headText) ||
       headText.includes("remark") ||
-      headText.includes("to be filled") ||
-      /\bamount\b/.test(headText))
+      headText.includes("to be filled"))
   ) {
     return false;
   }
