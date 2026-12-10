@@ -470,24 +470,31 @@ function isOnlyUnreplacedMustache(visible: string): boolean {
   return withoutTokens.length === 0 && /\{\{[A-Z0-9_]+\}\}/.test(visible);
 }
 
+/** Optional address-line placeholders only (not To: / promoter name lines). */
+function isOptionalAddressLineMustacheOnly(visible: string): boolean {
+  if (!isOnlyUnreplacedMustache(visible)) return false;
+  const tokens = [...visible.matchAll(/\{\{([A-Z0-9_]+)\}\}/g)].map((m) => m[1]);
+  if (!tokens.length) return false;
+  return tokens.every((t) =>
+    /^(?:OWNER_|ARCHITECT_|BP_|CONSULTANT_)?ADDRESS_LINE_[123]$/i.test(t)
+  );
+}
+
 /** Removes empty address-line paragraphs after token substitution (e.g. unused line 3). */
 function removeEmptyAddressParagraphs(html: string): string {
-  return html.replace(/<p(\s[^>]*)?>([\s\S]*?)<\/p>/gi, (full, attrs, inner) => {
+  return html.replace(/<p(\s[^>]*)?>([\s\S]*?)<\/p>/gi, (_full, _attrs, inner) => {
     const visible = paragraphVisibleText(inner);
     if (visible) {
       // Drop leftover "For ," when firm name token was empty.
       if (/^for\s*,?$/i.test(visible)) return "";
-      // Drop lines that only still show {{OWNER_ADDRESS_LINE_3}} etc.
-      if (isOnlyUnreplacedMustache(visible)) return "";
-      return full;
+      // Only strip unused address line N placeholders — keep {{F1_PROMOTER_NAME_ADDRESS}} etc.
+      if (isOptionalAddressLineMustacheOnly(visible)) return "";
+      return _full;
     }
-    const attrStr = attrs ?? "";
-    const isAddressLike =
-      /\bbold\b|MsoNormal|value-bold|to-content|signature-company|signature-designation(?:-below)?|sig\b|\bcc\b/i.test(
-        attrStr
-      ) ||
-      /value-bold|class=['"]?bold|signature-company|signature-designation(?:-below)?/i.test(inner);
-    return isAddressLike ? "" : full;
+    // Fully empty after substitution — only drop optional address_line_* slots
+    // (do not hide empty To: / promoter name value-bold lines).
+    if (/ADDRESS_LINE_[123]/i.test(inner)) return "";
+    return _full;
   });
 }
 

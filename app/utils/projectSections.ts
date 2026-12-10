@@ -271,6 +271,12 @@ export const LIBRARY_GATE_ALERT = {
 
 export function isProjectLibraryComplete(): boolean {
   if (!isPageSaved("saved-project-library")) return false;
+  const verified = loadDraft<{ count?: number } | null>("saved-project-library-files", null);
+  if (typeof verified?.count !== "number") return false;
+  // Go ahead may complete Project Library with zero documents (skip AI extraction).
+  if (verified.count === 0) return true;
+  if (verified.count < 1) return false;
+
   const fixed = loadDraft<unknown[]>("draft-project-library-uploads", []);
   const extraPr = loadDraft<unknown[]>(DRAFT_PROJECT_LIBRARY_EXTRA_PR_KEY, []);
   const extraDocs = loadDraft<unknown[]>(DRAFT_PROJECT_LIBRARY_EXTRA_DOCS_KEY, []);
@@ -289,9 +295,7 @@ export function isProjectLibraryComplete(): boolean {
       ? 0
       : (dpAttachments?.map ? 1 : 0) + (dpAttachments?.rl ? 1 : 0);
   if (fixedAttached + extraAttached + dpAttached < 1) return false;
-  // Ignore stale saved flags when no backing files were verified.
-  const verified = loadDraft<{ count?: number } | null>("saved-project-library-files", null);
-  return typeof verified?.count === "number" && verified.count >= 1;
+  return verified.count >= 1;
 }
 
 export function shouldGateCreateProjectSections(options: {

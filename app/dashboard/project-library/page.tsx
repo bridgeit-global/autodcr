@@ -987,7 +987,6 @@ export default function ProjectLibraryPage() {
   const totalAttached = uploads.filter(Boolean).length + attachedExtraCount;
   const showSavedButton =
     isSaved &&
-    totalAttached >= 1 &&
     isPageSaved("saved-project-library") &&
     staging.length === 0;
 
@@ -1001,7 +1000,13 @@ export default function ProjectLibraryPage() {
         : "Save section";
 
   useEffect(() => {
-    if (totalAttached < 1 && isSaved) {
+    // If every attachment was removed after a non-empty save, mark dirty again.
+    // Empty Go ahead (count 0) must stay saved.
+    if (totalAttached >= 1 || !isSaved) return;
+    const savedMeta = loadDraft("saved-project-library-files", {
+      count: 0,
+    }) as { count?: number };
+    if ((savedMeta.count ?? 0) > 0) {
       markLibraryDirty();
     }
   }, [totalAttached, isSaved]);
@@ -1249,6 +1254,59 @@ export default function ProjectLibraryPage() {
     });
   };
 
+  /** Mark Project Library complete without OpenRouter classify/extract/autofill. */
+  const handleGoAhead = async () => {
+    if (isReadOnlyMode || isExtracting || isDetecting) return;
+
+    let savedFixed = uploads;
+    let savedExtra = extraDocs;
+
+    // Assign only staging files that already have a type; drop the rest (no AI).
+    const typedStaging = staging.filter((item) => effectiveType(item));
+    if (typedStaging.length > 0) {
+      const cleared = typedStaging.map((item) => ({
+        ...item,
+        error: null as string | null,
+        loading: false,
+      }));
+      const assigned = await detectAndAssign(cleared);
+      if (assigned.ok) {
+        savedFixed = assigned.nextFixed;
+        savedExtra = assigned.nextExtra;
+      }
+    }
+    setStaging([]);
+    setDetectError(null);
+
+    const snapshot: LibrarySnapshot = {
+      fixed: savedFixed,
+      extraPr: extrasOfType(savedExtra, "pr-card"),
+      extraDocs: savedExtra,
+      dpAttachments: {
+        ...(extrasOfType(savedExtra, "dp-remarks-map")[0]?.upload
+          ? { map: extrasOfType(savedExtra, "dp-remarks-map")[0].upload }
+          : {}),
+        ...(extrasOfType(savedExtra, "dp-remarks-rl")[0]?.upload
+          ? { rl: extrasOfType(savedExtra, "dp-remarks-rl")[0].upload }
+          : {}),
+      },
+    };
+    const finalCount =
+      savedFixed.filter(Boolean).length +
+      savedExtra.filter((s) => s.upload).length;
+    markPageSaved("saved-project-library");
+    saveDraft("saved-project-library-files", { count: finalCount });
+    saveDraft("dirty-project-library", false);
+    saveDraft("saved-project-library-snapshot", snapshot);
+    setIsSaved(true);
+
+    showAlert({
+      title: "Project library",
+      message:
+        "Continued without AI extraction. Area, Project, and Applicant details were not pre-filled — please enter them manually.",
+    });
+  };
+
   useEffect(() => {
     saveDraft("draft-project-library-uploads", uploads);
   }, [uploads]);
@@ -1267,6 +1325,9 @@ export default function ProjectLibraryPage() {
       label: sectionSaveLabel,
       saved: showSavedButton,
       disabled: sectionSaveBusy,
+      onGoAhead: handleGoAhead,
+      goAheadLabel: "Go ahead",
+      goAheadDisabled: sectionSaveBusy,
     });
     return () => setSectionSaveSlot(null);
   }, [
