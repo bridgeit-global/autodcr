@@ -8,7 +8,8 @@ import {
 } from "@/app/utils/applicantAppointmentPermissions";
 import {
   isAppointedArchitect,
-  isArchitectConsultantRole,
+  isLeadProjectConsultantRole,
+  sameUserId,
 } from "@/app/utils/projectAccess";
 
 export type DashboardProject = {
@@ -154,7 +155,7 @@ export function useDashboardProjects() {
       }
 
       const consultant = role === "Consultant";
-      const architectConsultant = isArchitectConsultantRole({
+      const architectConsultant = isLeadProjectConsultantRole({
         role,
         consultant_type: resolvedConsultantType,
       });
@@ -163,9 +164,10 @@ export function useDashboardProjects() {
       setConsultantType(consultant ? resolvedConsultantType || null : null);
 
       if (consultant) {
-        const [projectsRes, applicantsRes] = await Promise.all([
+        const [projectsRes, applicantsRes, createdRes] = await Promise.all([
           supabase.rpc("get_projects_for_consultant", { p_consultant_id: userId }),
           supabase.from("applicants").select("project_id, applicant_details").eq("user_id", userId),
+          supabase.rpc("get_projects_for_owner", { p_owner_id: userId }),
         ]);
 
         if (projectsRes.error) {
@@ -179,11 +181,25 @@ export function useDashboardProjects() {
         if (applicantsRes.error) {
           console.error("Error loading consultant applicant rows:", applicantsRes.error);
         }
+        if (createdRes.error) {
+          console.warn("get_projects_for_owner failed for consultant-created projects:", createdRes.error.message);
+        }
 
-        const projectRows = (projectsRes.data ?? []) as ProjectRow[];
+        const byId = new Map<string, ProjectRow>();
+        for (const row of (projectsRes.data ?? []) as ProjectRow[]) {
+          byId.set(String(row.id), row);
+        }
+        // Licensed Surveyors (and other lead consultants) may create via create_project,
+        // which stores them as projects.user_id. Consultant listing must still include those.
+        for (const row of (createdRes.data ?? []) as ProjectRow[]) {
+          const id = String(row.id);
+          const existing = byId.get(id);
+          byId.set(id, existing ? { ...row, ...existing, user_id: existing.user_id ?? row.user_id ?? userId } : { ...row, user_id: row.user_id ?? userId });
+        }
+        const projectRows = Array.from(byId.values());
         const delegateIds = new Set<string>();
         for (const row of projectRows) {
-          if (isAppointedArchitect(row, userId)) {
+          if (isAppointedArchitect(row, userId) || sameUserId(row.user_id, userId)) {
             delegateIds.add(normalizeProjectId(row.id));
           }
         }

@@ -124,8 +124,8 @@ export async function fetchManageableProjectsForSelect(options?: {
     return [];
   }
 
-  const rows = ((rpcData ?? []) as ConsultantProjectRpcRow[]).filter((row) =>
-    isAppointedArchitect(row, userId)
+  const rows = ((rpcData ?? []) as ConsultantProjectRpcRow[]).filter(
+    (row) => isAppointedArchitect(row, userId) || row.user_id === userId
   );
 
   const listed = options?.includeDrafts

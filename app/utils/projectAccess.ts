@@ -140,8 +140,13 @@ export function canCreateApplicationsRole(meta: UserMetadataLike): boolean {
   return isArchitectConsultantRole(meta) || isLicensedSurveyorConsultantRole(meta);
 }
 
+/** Architect or Licensed Surveyor — lead professional who can create/manage a project. */
+export function isLeadProjectConsultantRole(meta: UserMetadataLike): boolean {
+  return isArchitectConsultantRole(meta) || isLicensedSurveyorConsultantRole(meta);
+}
+
 export function canCreateProjectAsArchitect(meta: UserMetadataLike): boolean {
-  return isArchitectConsultantRole(meta);
+  return isLeadProjectConsultantRole(meta);
 }
 
 export type ApplicantLike = {
@@ -183,6 +188,8 @@ export type SessionUserMeta = UserMetadataLike & {
   city?: string;
   pincode?: string;
   coa_reg_no?: string;
+  lbs_license_no?: string;
+  lbs_expiry_date?: string;
   registration_date?: string;
   pan_no?: string;
   pan?: string;
@@ -383,15 +390,23 @@ export function ensureOwnerInApplicantRoster(
   };
 }
 
-function applicantRowHasArchitectUser(
+function isLeadConsultantApplicantType(type: string): boolean {
+  const t = type.trim().toLowerCase();
+  return (
+    t.includes("architect") ||
+    t.includes("licensed surveyor") ||
+    t.includes("licence surveyor")
+  );
+}
+
+function applicantRowHasLeadConsultantUser(
   applicants: ApplicantLike[],
-  architectUserId: string
+  consultantUserId: string
 ): boolean {
   return applicants.some((a) => {
     const uid = a.user_id || a.userId;
-    if (!sameUserId(uid, architectUserId)) return false;
-    const t = (a.applicantType || a.applicant_type || "").toLowerCase();
-    return t.includes("architect");
+    if (!sameUserId(uid, consultantUserId)) return false;
+    return isLeadConsultantApplicantType(a.applicantType || a.applicant_type || "");
   });
 }
 
@@ -416,15 +431,15 @@ export function ensureArchitectInApplicantRoster(
     meta as Record<string, unknown> | null | undefined
   );
 
-  if (applicantRowHasArchitectUser(applicants, architectId)) {
+  if (applicantRowHasLeadConsultantUser(applicants, architectId)) {
     if (!entityName) {
       return { applicants: [...applicants] };
     }
     const updated = applicants.map((row) => {
       const uid = row.user_id || row.userId;
       if (!sameUserId(uid, architectId)) return row;
-      const t = (row.applicantType || row.applicant_type || "").toLowerCase();
-      if (!t.includes("architect")) return row;
+      const t = row.applicantType || row.applicant_type || "";
+      if (!isLeadConsultantApplicantType(t)) return row;
       const existingName = pickText(
         (row as ApplicantLike & Record<string, unknown>).entity_name,
         (row as ApplicantLike & Record<string, unknown>).entityName
@@ -471,8 +486,8 @@ export function ensureArchitectInApplicantRoster(
         name,
         contactNumber: meta?.alternate_phone || meta?.mobile || "-",
         email: meta?.email || "-",
-        registrationNo: meta?.coa_reg_no || "",
-        licenseIssueDate: meta?.registration_date || "-",
+        registrationNo: meta?.coa_reg_no || meta?.lbs_license_no || "",
+        licenseIssueDate: meta?.registration_date || meta?.lbs_expiry_date || "-",
         panNo: meta?.pan_no || meta?.pan || "-",
         residentialAddress: residentialFromLines || residentialWithCity || "-",
         officeAddress: meta?.address || "-",
@@ -503,7 +518,7 @@ export function validateOwnerForArchitectProject(
     return {
       ok: false,
       message:
-        "The project Owner or Developer must be a different account than the architect.",
+        "The project Owner or Developer must be a different account than the architect or licensed surveyor.",
     };
   }
   return { ok: true, ownerUserId };
