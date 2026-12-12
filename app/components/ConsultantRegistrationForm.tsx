@@ -21,6 +21,7 @@ import {
 import {
   canSkipConsultantIdentityDocExtraction,
   getInviteCompletionSectionIds,
+  getPhoneFromMetadata,
   hasPartialRegistrationDocuments,
   isPartialProfileField,
   metadataToFormFields,
@@ -1557,11 +1558,26 @@ I hereby declare that I have read, understood, and agree to comply with all the 
         body: JSON.stringify({ phone: formData.alternatePhone }),
       });
       const phoneLookup = await phoneLookupRes.json();
+      // Incomplete match for this same phone/email/verified user is resume-self, not a conflict.
+      const phoneIsForeign =
+        phoneLookup.user_id &&
+        phoneLookup.user_id !== verifiedUserId &&
+        !(
+          phoneLookup.status === "incomplete" &&
+          normalizePhone(formData.alternatePhone).length === 10 &&
+          getPhoneFromMetadata(phoneLookup.metadata || {}) ===
+            normalizePhone(formData.alternatePhone)
+        ) &&
+        !(
+          phoneLookup.status === "incomplete" &&
+          formData.email.trim() &&
+          String(phoneLookup.email || phoneLookup.metadata?.email || "")
+            .trim()
+            .toLowerCase() === formData.email.trim().toLowerCase()
+        );
       if (
         phoneLookup.status === "complete" ||
-        (phoneLookup.status === "incomplete" &&
-          phoneLookup.user_id &&
-          phoneLookup.user_id !== verifiedUserId)
+        (phoneLookup.status === "incomplete" && phoneIsForeign)
       ) {
         setFormError(
           phoneLookup.status === "complete"

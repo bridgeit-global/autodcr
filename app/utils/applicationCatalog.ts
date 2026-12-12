@@ -400,6 +400,11 @@ export type CatalogLetterFieldGrid = {
   /** `cells[row][col]` maps to a letter field, or null when the HTML cell has no token. */
   cells: (CatalogLetterFieldRow | null)[][];
   /**
+   * Extra tokens in the same HTML cell (stacked inputs). Parallel to `cells`.
+   * When set, the left pane renders every field in the cell; `cells` keeps the first.
+   */
+  stackedCells?: (CatalogLetterFieldRow[] | null)[][];
+  /**
    * Plain text from HTML cells with no `{{TOKEN}}` (e.g. S.No. `1`/`2`/`3`).
    * Parallel to `cells`; shown read-only when the matching cell has no field.
    */
@@ -873,8 +878,10 @@ export function catalogDocumentUsesMirrorTableLetterFields(
 export type CatalogTokenGridLayout = {
   id: string;
   headers: string[];
-  /** Body rows: one token (or null) per column. */
+  /** Body rows: one token (or null) per column. Extra cell tokens live in `rowCellTokens`. */
   rowTokens: (string | null)[][];
+  /** All `{{TOKEN}}`s in each body cell (Remarks with Name/License/Mobile, …). */
+  rowCellTokens?: string[][][];
   /** Plain text for non-token body cells (S.No., fixed labels, …). */
   rowStaticText: (string | null)[][];
   /** `{{TOKEN}}` → cell coordinates. */
@@ -1184,25 +1191,31 @@ export function parseCatalogTokenGridLayouts(
       (table.querySelector("tbody") ?? table).querySelectorAll(":scope > tr")
     ).filter((tr) => !tr.closest("thead") && tr.querySelector("td"));
     const rowTokens: (string | null)[][] = [];
+    const rowCellTokens: string[][][] = [];
     const rowStaticText: (string | null)[][] = [];
     const tokenCell: Record<string, { row: number; col: number }> = {};
     bodyRows.forEach((tr) => {
       const cells = directCellElements(tr);
       const row: (string | null)[] = [];
+      const cellTokenRow: string[][] = [];
       const staticRow: (string | null)[] = [];
       for (let col = 0; col < colCount; col += 1) {
         const cell = cells[col];
         const tokens = cell ? extractMustacheTokens(cell.innerHTML || "") : [];
         const token = tokens[0] ?? null;
         row.push(token);
+        cellTokenRow.push(tokens);
         const plain = cell ? collapseHeaderLabel(cell.textContent ?? "") : "";
         staticRow.push(token ? null : plain || null);
-        if (token && tokenCell[token] == null) {
-          tokenCell[token] = { row: rowTokens.length, col };
+        for (const cellToken of tokens) {
+          if (tokenCell[cellToken] == null) {
+            tokenCell[cellToken] = { row: rowTokens.length, col };
+          }
         }
       }
       if (row.some(Boolean)) {
         rowTokens.push(row);
+        rowCellTokens.push(cellTokenRow);
         rowStaticText.push(staticRow);
       }
     });
@@ -1215,6 +1228,7 @@ export function parseCatalogTokenGridLayouts(
       id: `grid-${tableIndex}`,
       headers,
       rowTokens,
+      rowCellTokens,
       rowStaticText,
       tokenCell,
       titleHint: titleHintBeforeTable(table),
@@ -1302,42 +1316,58 @@ export function groupCatalogTokenGridFieldRows(
       : templateCount;
 
     const cells: (CatalogLetterFieldRow | null)[][] = [];
+    const stackedCells: (CatalogLetterFieldRow[] | null)[][] = [];
     const staticCells: (string | null)[][] = [];
+    const sectionLabelFallback =
+      rows.find((row) => row.sectionLabel?.trim())?.sectionLabel?.trim() ||
+      titleHint;
+
+    const resolveGridField = (token: string): CatalogLetterFieldRow | null => {
+      let field = findLetterFieldRowByToken(rows, token);
+      if (!field && layout.repeatable) {
+        field = syntheticLetterFieldRow(
+          token,
+          overrideValueForToken(overrides, token),
+          sectionLabelFallback
+        );
+      } else if (field && overrides) {
+        const ov = overrideValueForToken(overrides, token);
+        if (ov !== "" || Object.prototype.hasOwnProperty.call(overrides, token)) {
+          field = { ...field, value: overrideValueForToken(overrides, token) };
+        }
+      }
+      if (field) usedIds.add(field.id);
+      return field;
+    };
 
     for (let r = 0; r < visibleCount; r += 1) {
       const rowIndex1 = r + 1;
       const cellRow: (CatalogLetterFieldRow | null)[] = [];
+      const stackedRow: (CatalogLetterFieldRow[] | null)[] = [];
       const staticRow: (string | null)[] = [];
       for (let c = 0; c < layout.headers.length; c += 1) {
-        let token: string | null = null;
+        let tokens: string[] = [];
         if (r < templateCount) {
-          token = layout.rowTokens[r]?.[c] ?? null;
+          tokens = layout.rowCellTokens?.[r]?.[c] ?? [];
+          if (!tokens.length) {
+            const first = layout.rowTokens[r]?.[c] ?? null;
+            if (first) tokens = [first];
+          }
         } else if (layout.repeatable) {
-          token = tokenForRepeatableRow(layout.rowPatterns[c], rowIndex1);
+          const token = tokenForRepeatableRow(layout.rowPatterns[c], rowIndex1);
+          if (token) tokens = [token];
         }
 
-        if (token) {
-          let field = findLetterFieldRowByToken(rows, token);
-          if (!field && layout.repeatable) {
-            const sectionLabel =
-              rows.find((row) => row.sectionLabel?.trim())?.sectionLabel?.trim() ||
-              titleHint;
-            field = syntheticLetterFieldRow(
-              token,
-              overrideValueForToken(overrides, token),
-              sectionLabel
-            );
-          } else if (field && overrides) {
-            const ov = overrideValueForToken(overrides, token);
-            if (ov !== "" || Object.prototype.hasOwnProperty.call(overrides, token)) {
-              field = { ...field, value: overrideValueForToken(overrides, token) };
-            }
-          }
-          if (field) usedIds.add(field.id);
-          cellRow.push(field);
+        if (tokens.length) {
+          const fields = tokens
+            .map((token) => resolveGridField(token))
+            .filter((field): field is CatalogLetterFieldRow => field != null);
+          cellRow.push(fields[0] ?? null);
+          stackedRow.push(fields.length ? fields : null);
           staticRow.push(null);
         } else {
           cellRow.push(null);
+          stackedRow.push(null);
           // Serial column: always show 1..N for repeatable visible rows.
           const templateStatic = layout.rowStaticText[r]?.[c] ?? null;
           if (layout.repeatable && isSerialStaticText(templateStatic ?? "1")) {
@@ -1348,11 +1378,13 @@ export function groupCatalogTokenGridFieldRows(
         }
       }
       cells.push(cellRow);
+      stackedCells.push(stackedRow);
       staticCells.push(staticRow);
     }
 
-    const flatRows = cells
+    const flatRows = stackedCells
       .flat()
+      .flatMap((fields) => fields ?? [])
       .filter((row): row is CatalogLetterFieldRow => row != null);
     // Repeatable grids still render with 1 empty row even when catalog rows missing.
     if (!flatRows.length && !layout.repeatable) continue;
@@ -1363,7 +1395,13 @@ export function groupCatalogTokenGridFieldRows(
     // Hide template tokens for rows past visibleCount from leftover Field|Value lists.
     if (layout.repeatable) {
       for (let r = visibleCount; r < templateCount; r += 1) {
-        for (const token of layout.rowTokens[r] ?? []) {
+        const extra = layout.rowCellTokens?.[r]?.flat() ?? [];
+        const tokens = [
+          ...(layout.rowTokens[r] ?? []),
+          ...extra,
+        ];
+        for (const token of tokens) {
+          if (!token) continue;
           const field = findLetterFieldRowByToken(rows, token);
           if (field) usedIds.add(field.id);
         }
@@ -1375,6 +1413,7 @@ export function groupCatalogTokenGridFieldRows(
       grid: {
         headers: layout.headers,
         cells,
+        stackedCells,
         staticCells,
         gridId: layout.id,
         repeatable: layout.repeatable,
