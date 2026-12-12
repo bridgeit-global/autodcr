@@ -5803,6 +5803,15 @@ export default function ApplicationDetailsPage() {
       : detailsFieldRows.every(letterFieldFilled) &&
         detailsFieldSections.every((section) => {
           if (!section.grid?.repeatable) return true;
+          const stacked = section.grid.stackedCells;
+          if (stacked) {
+            return stacked
+              .flat()
+              .every(
+                (fields) =>
+                  !fields || fields.every((field) => letterFieldFilled(field))
+              );
+          }
           return section.grid.cells
             .flat()
             .every((cell) => !cell || letterFieldFilled(cell));
@@ -6382,9 +6391,13 @@ export default function ApplicationDetailsPage() {
                             const staticText =
                               sectionGrid.staticCells?.[rowIndex]?.[colIndex]?.trim() ||
                               "";
+                            const stackedFields =
+                              sectionGrid.stackedCells?.[rowIndex]?.[colIndex] ??
+                              (row ? [row] : []);
                             return (
                             <td
                               key={
+                                stackedFields[0]?.id ??
                                 row?.id ??
                                 `${sectionKey}-c-${rowIndex}-${colIndex}`
                               }
@@ -6394,31 +6407,36 @@ export default function ApplicationDetailsPage() {
                                   : ""
                               }`}
                             >
-                              {row ? (
-                                <textarea
-                                  data-letter-field-token={row.token}
-                                  value={row.value}
-                                  readOnly={row.readOnly}
-                                  rows={1}
-                                  ref={autosizeTextArea}
-                                  onChange={(e) => {
-                                    autosizeTextArea(e.currentTarget);
-                                    if (!row.readOnly) {
-                                      handleLetterFieldChange(row, e.target.value);
-                                    }
-                                  }}
-                                  placeholder={
-                                    row.readOnly ? undefined : `Enter ${row.label}`
-                                  }
-                                  aria-label={row.label}
-                                  aria-readonly={row.readOnly || undefined}
-                                  title={
-                                    row.readOnly
-                                      ? "This value comes from the project and can’t be edited"
-                                      : undefined
-                                  }
-                                  className={inputClass(row.readOnly)}
-                                />
+                              {stackedFields.length ? (
+                                <div className="flex min-w-0 flex-col gap-1">
+                                  {stackedFields.map((field) => (
+                                    <textarea
+                                      key={field.id}
+                                      data-letter-field-token={field.token}
+                                      value={field.value}
+                                      readOnly={field.readOnly}
+                                      rows={1}
+                                      ref={autosizeTextArea}
+                                      onChange={(e) => {
+                                        autosizeTextArea(e.currentTarget);
+                                        if (!field.readOnly) {
+                                          handleLetterFieldChange(field, e.target.value);
+                                        }
+                                      }}
+                                      placeholder={
+                                        field.readOnly ? undefined : `Enter ${field.label}`
+                                      }
+                                      aria-label={field.label}
+                                      aria-readonly={field.readOnly || undefined}
+                                      title={
+                                        field.readOnly
+                                          ? "This value comes from the project and can’t be edited"
+                                          : undefined
+                                      }
+                                      className={inputClass(field.readOnly)}
+                                    />
+                                  ))}
+                                </div>
                               ) : staticText ? (
                                 <span className="block px-2 py-1.5 text-center text-sm font-medium text-slate-700">
                                   {staticText}

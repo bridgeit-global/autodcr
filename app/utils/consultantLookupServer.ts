@@ -74,11 +74,15 @@ export async function findConsultantByPhone(
   for (const user of users) {
     const meta = (user.user_metadata || {}) as Record<string, unknown>;
     const role = String(meta.role || "");
-    if (role && role !== "Consultant") continue;
+    if (!isConsultantAccountRole(role, meta)) continue;
 
     const metaPhone = getPhoneFromMetadata(meta);
     const authPhone = normalizePhone(user.phone || "");
-    if (metaPhone === normalized || authPhone === normalized) {
+    // Prefer metadata phone; auth.phone alone often belongs to OTP stub users.
+    if (metaPhone === normalized) {
+      return toMatch(user);
+    }
+    if (authPhone === normalized && role) {
       return toMatch(user);
     }
   }
@@ -97,7 +101,7 @@ export async function findConsultantByRegistrationNumber(
   for (const user of users) {
     const meta = (user.user_metadata || {}) as Record<string, unknown>;
     const role = String(meta.role || "");
-    if (role && role !== "Consultant") continue;
+    if (!isConsultantAccountRole(role, meta)) continue;
 
     if (consultantType) {
       const mapping = REGISTRATION_NUMBER_META_BY_TYPE[consultantType];
@@ -151,6 +155,16 @@ function isPrincipalAccountRole(
   // Do not treat phone/email OTP stub users (no role, no entity) as principals.
   // Legacy/partial rows may lack role but still have entity_type from registration.
   return Boolean(meta && String(meta.entity_type || "").trim());
+}
+
+/** True for real consultant profiles — not phone/email OTP stubs. */
+function isConsultantAccountRole(
+  role: string,
+  meta?: Record<string, unknown>
+): boolean {
+  if (role) return role === "Consultant";
+  // Legacy/partial rows may lack role but still have consultant_type.
+  return Boolean(meta && String(meta.consultant_type || "").trim());
 }
 
 export async function findOwnerByPhone(
