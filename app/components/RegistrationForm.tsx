@@ -575,7 +575,7 @@ I hereby declare that I have read, understood, and agree to comply with all the 
       const res = await fetch("/api/owners/lookup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone }),
+        body: JSON.stringify({ phone, accountRole }),
       });
       const data = await res.json();
 
@@ -621,6 +621,7 @@ I hereby declare that I have read, understood, and agree to comply with all the 
         body: JSON.stringify({
           registrationNumber: regNo,
           entityType: formData.entityType,
+          accountRole,
         }),
       });
       const data = (await res.json()) as PrincipalLookupMatch;
@@ -1722,7 +1723,10 @@ I hereby declare that I have read, understood, and agree to comply with all the 
       const phoneLookupRes = await fetch("/api/owners/lookup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: formData.alternatePhone }),
+        body: JSON.stringify({
+          phone: formData.alternatePhone,
+          accountRole,
+        }),
       });
       const phoneLookup = (await phoneLookupRes.json()) as PrincipalLookupMatch;
       if (
@@ -1765,6 +1769,7 @@ I hereby declare that I have read, understood, and agree to comply with all the 
             body: JSON.stringify({
               registrationNumber: regNo,
               entityType: formData.entityType,
+              accountRole,
             }),
           });
           const regLookup = (await regLookupRes.json()) as PrincipalLookupMatch;
@@ -3104,17 +3109,45 @@ I hereby declare that I have read, understood, and agree to comply with all the 
                         handleInputChange("alternatePhone", e.target.value);
                         // Reset verification if phone number changes
                         if (isPhoneVerified) setIsPhoneVerified(false);
+                        setErrors((prev) => {
+                          if (!prev.alternatePhone) return prev;
+                          const next = { ...prev };
+                          delete next.alternatePhone;
+                          return next;
+                        });
+                        if (formError === "This phone number is already registered") {
+                          setFormError("");
+                        }
                       }}
                       className={`h-11 flex-1 rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm text-gray-900 outline-none transition-colors hover:border-gray-300 focus:border-brand-blue focus:bg-white focus:ring-2 focus:ring-brand-blue/20 ${isPhoneVerified ? 'bg-green-50 border-green-300' : ''}`}
                       placeholder="Enter 10-digit phone number"
                       disabled={isPhoneVerified}
                     />
                     {isPhoneVerified ? (
-                      <div className="flex items-center gap-2 px-4 py-2 bg-status-success text-white rounded-lg font-medium">
-                        <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                          <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                        </svg>
-                        Verified
+                      <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 px-4 py-2 bg-status-success text-white rounded-lg font-medium">
+                          <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
+                            <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+                          </svg>
+                          Verified
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsPhoneVerified(false);
+                            setErrors((prev) => {
+                              const next = { ...prev };
+                              delete next.alternatePhone;
+                              return next;
+                            });
+                            if (formError === "This phone number is already registered") {
+                              setFormError("");
+                            }
+                          }}
+                          className="border border-gray-200 bg-white px-3 py-2 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition whitespace-nowrap"
+                        >
+                          Change
+                        </button>
                       </div>
                     ) : (
                       <button
