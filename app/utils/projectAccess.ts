@@ -219,6 +219,18 @@ export type OwnerApplicantMeta = SessionUserMeta & {
   govt_registration_date?: string;
   letterhead_url?: string;
   letterheadUrl?: string;
+  letterhead_content_inset?: {
+    topPct: number;
+    bottomPct: number;
+    leftPct: number;
+    rightPct: number;
+  };
+  letterheadContentInset?: {
+    topPct: number;
+    bottomPct: number;
+    leftPct: number;
+    rightPct: number;
+  };
 };
 
 export function applicantRosterHasOwner(
@@ -323,6 +335,16 @@ export function buildOwnerApplicantRow(
     ...(meta?.last_name?.trim() ? { last_name: meta.last_name.trim() } : {}),
     letterhead_url: meta?.letterhead_url?.trim() || meta?.letterheadUrl?.trim() || undefined,
     letterheadUrl: meta?.letterhead_url?.trim() || meta?.letterheadUrl?.trim() || undefined,
+    ...(() => {
+      const inset =
+        meta?.letterhead_content_inset || meta?.letterheadContentInset;
+      return inset
+        ? {
+            letterhead_content_inset: inset,
+            letterheadContentInset: inset,
+          }
+        : {};
+    })(),
   };
 }
 

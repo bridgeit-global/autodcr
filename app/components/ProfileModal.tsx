@@ -22,6 +22,13 @@ import {
 import {
   resolveAddressLinesWithCityPincode,
 } from "@/app/utils/applicantRecordFields";
+import LetterheadContentAreaOverlay from "@/app/components/LetterheadContentAreaOverlay";
+import {
+  DEFAULT_LETTERHEAD_CONTENT_INSET,
+  letterheadContentInsetFromMeta,
+  letterheadInsetsEqual,
+  type LetterheadContentInset,
+} from "@/app/utils/letterheadContentInset";
 
 interface Props {
   open: boolean;
@@ -182,8 +189,10 @@ type FormValues = {
 };
 
 const ProfileModal: React.FC<Props> = ({ open, onClose }) => {
-  const { userMetadata, fetchUserMetadata } = useUserMetadata();
+  const { userMetadata, fetchUserMetadata, patchUserMetadata } = useUserMetadata();
   const [userId, setUserId] = useState<string | null>(null);
+  const [isSavingLetterheadPlacement, setIsSavingLetterheadPlacement] =
+    useState(false);
   const [templateUploadError, setTemplateUploadError] = useState<string | null>(null);
   const [templateUploadSuccess, setTemplateUploadSuccess] = useState<string | null>(null);
   const [templateUploadBusy, setTemplateUploadBusy] = useState<Record<string, boolean>>({});
@@ -266,6 +275,11 @@ const ProfileModal: React.FC<Props> = ({ open, onClose }) => {
   const [originalLetterheadUrl, setOriginalLetterheadUrl] = useState<string | null>(null);
   const [originalLetterheadThumbnail, setOriginalLetterheadThumbnail] = useState<string | null>(null);
   const [isLetterheadModalOpen, setIsLetterheadModalOpen] = useState(false);
+  const [letterheadInset, setLetterheadInset] = useState<LetterheadContentInset>(
+    DEFAULT_LETTERHEAD_CONTENT_INSET
+  );
+  const [letterheadInsetConfirmed, setLetterheadInsetConfirmed] =
+    useState<LetterheadContentInset | null>(null);
   const [showCloseConfirmation, setShowCloseConfirmation] = useState(false);
   const [mailNotificationPrefs, setMailNotificationPrefs] = useState<MailNotificationPreferences>(
     DEFAULT_MAIL_NOTIFICATION_PREFERENCES
@@ -328,6 +342,11 @@ const ProfileModal: React.FC<Props> = ({ open, onClose }) => {
       // Set letterhead URL from metadata
       // Verify file exists before setting URL
       const existingLetterheadUrl = userMetadata.letterhead_url || null;
+      const existingInset = letterheadContentInsetFromMeta(
+        userMetadata as Record<string, unknown>
+      );
+      setLetterheadInset(existingInset ?? DEFAULT_LETTERHEAD_CONTENT_INSET);
+      setLetterheadInsetConfirmed(existingInset);
       if (existingLetterheadUrl) {
         // Verify file exists before using the URL
         verifyFileExists(existingLetterheadUrl).then((exists) => {
@@ -603,7 +622,18 @@ const ProfileModal: React.FC<Props> = ({ open, onClose }) => {
     mailNotificationPrefs.rejected !== originalMailNotificationPrefs.rejected ||
     mailNotificationPrefs.signing !== originalMailNotificationPrefs.signing;
 
-  const hasUnsavedChanges = Boolean(profilePhotoFile || letterheadFile || mailPrefsDirty);
+  const letterheadPlacementDirtyVsSaved = !letterheadInsetsEqual(
+    letterheadInsetConfirmed ?? DEFAULT_LETTERHEAD_CONTENT_INSET,
+    letterheadContentInsetFromMeta(
+      (userMetadata as Record<string, unknown> | null) || null
+    ) ?? DEFAULT_LETTERHEAD_CONTENT_INSET
+  );
+  const hasUnsavedChanges = Boolean(
+    profilePhotoFile ||
+      letterheadFile ||
+      mailPrefsDirty ||
+      (letterheadInsetConfirmed != null && letterheadPlacementDirtyVsSaved)
+  );
 
   const toggleMailNotification = (phase: MailNotificationPhase) => {
     setMailNotificationPrefs((prev) => ({ ...prev, [phase]: !prev[phase] }));
@@ -745,6 +775,9 @@ const ProfileModal: React.FC<Props> = ({ open, onClose }) => {
         // Update file URLs if new files were uploaded
         authorized_signatory_photo_url: photoUrl || userMetadata.authorized_signatory_photo_url,
         letterhead_url: letterheadUrlResult || userMetadata.letterhead_url,
+        ...(letterheadInsetConfirmed
+          ? { letterhead_content_inset: letterheadInsetConfirmed }
+          : {}),
         ...mailNotificationPreferencesToMetadata(mailNotificationPrefs),
       };
 
@@ -769,8 +802,14 @@ const ProfileModal: React.FC<Props> = ({ open, onClose }) => {
         throw new Error(errorData.error || "Failed to update profile");
       }
 
-      // Refresh user metadata in context
-      await fetchUserMetadata();
+      // Prefer the payload we just wrote. Do not fetchUserMetadata() here —
+      // the client JWT can still be stale and would wipe letterhead_content_inset.
+      patchUserMetadata(updatedMetadata as Record<string, unknown>);
+      try {
+        await supabase.auth.refreshSession();
+      } catch {
+        /* non-fatal */
+      }
       
       setSubmitSuccess(true);
       
@@ -870,6 +909,8 @@ const ProfileModal: React.FC<Props> = ({ open, onClose }) => {
 
       setSubmitError(null);
       setLetterheadFile(file);
+      setLetterheadInset(DEFAULT_LETTERHEAD_CONTENT_INSET);
+      setLetterheadInsetConfirmed(null);
 
       // Replace existing preview URL safely
       if (letterheadPreviewUrl) {
@@ -933,10 +974,81 @@ const ProfileModal: React.FC<Props> = ({ open, onClose }) => {
     setShowCloseConfirmation(false);
   };
 
-  const handleCloseLetterheadModal = () => {
+  /** X / backdrop: close without locking the drag position. */
+  const handleDismissLetterheadModal = () => {
     setIsLetterheadModalOpen(false);
-    // Clean up preview URL when closing (but keep file for upload later)
+    setLetterheadInset(
+      letterheadInsetConfirmed ?? DEFAULT_LETTERHEAD_CONTENT_INSET
+    );
   };
+
+  /**
+   * Confirm Placement: persist content area immediately so reopening Profile
+   * (or generating docs) does not fall back to the default box.
+   */
+  const handleConfirmLetterheadPlacement = async () => {
+    if (isSavingLetterheadPlacement) return;
+    setLetterheadInsetConfirmed(letterheadInset);
+    setIsLetterheadModalOpen(false);
+
+    if (!userMetadata) {
+      setSubmitError("User metadata not found. Please refresh and try again.");
+      return;
+    }
+
+    setIsSavingLetterheadPlacement(true);
+    setSubmitError(null);
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      const uid = user?.id || userId;
+      if (!uid) {
+        throw new Error("User not found. Please log in again.");
+      }
+
+      const updatedMetadata = {
+        ...userMetadata,
+        letterhead_content_inset: letterheadInset,
+      };
+      const updateResponse = await fetch("/api/set-user-role", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          user_id: uid,
+          role: userMetadata.role || "Owner",
+          metadata: updatedMetadata,
+        }),
+      });
+      if (!updateResponse.ok) {
+        const errorData = await updateResponse.json().catch(() => ({}));
+        throw new Error(
+          (errorData as { error?: string }).error ||
+            "Failed to save letterhead placement"
+        );
+      }
+
+      patchUserMetadata(updatedMetadata as Record<string, unknown>);
+      try {
+        await supabase.auth.refreshSession();
+      } catch {
+        /* non-fatal — local patch already applied */
+      }
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Failed to save letterhead placement. Please try again.";
+      setSubmitError(message);
+    } finally {
+      setIsSavingLetterheadPlacement(false);
+    }
+  };
+
+  const letterheadPlacementDirty = !letterheadInsetsEqual(
+    letterheadInset,
+    letterheadInsetConfirmed ?? DEFAULT_LETTERHEAD_CONTENT_INSET
+  );
 
   // Clean up object URLs on unmount
   useEffect(() => {
@@ -1315,7 +1427,7 @@ const ProfileModal: React.FC<Props> = ({ open, onClose }) => {
         return (
           <motion.div
             className="fixed inset-0 z-[10000] flex items-start justify-center bg-black/50 p-4 pt-10 backdrop-blur-sm"
-            onClick={handleCloseLetterheadModal}
+            onClick={handleDismissLetterheadModal}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -1331,14 +1443,17 @@ const ProfileModal: React.FC<Props> = ({ open, onClose }) => {
             >
               <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4">
                 <div>
-                  <h2 className="text-lg font-semibold text-brand-navy">Letterhead Preview</h2>
+                  <h2 className="text-lg font-semibold text-brand-navy">
+                    Letterhead Preview — Place Content Area
+                  </h2>
                   <p className="mt-0.5 text-sm text-gray-500">
-                    Content area should remain blank for document placement
+                    Drag the blue box to where document content should appear.
+                    Size is fixed; only position can change.
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={handleCloseLetterheadModal}
+                  onClick={handleDismissLetterheadModal}
                   className="flex h-9 w-9 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700"
                   aria-label="Close preview"
                 >
@@ -1360,11 +1475,23 @@ const ProfileModal: React.FC<Props> = ({ open, onClose }) => {
                       e.currentTarget.style.display = "none";
                     }}
                   />
-                  <div
-                    className="absolute rounded-lg border-2 border-dashed border-brand-blue/40 bg-blue-50/30"
-                    style={{ top: "14%", bottom: "14%", left: "8%", right: "8%" }}
+                  <LetterheadContentAreaOverlay
+                    inset={letterheadInset}
+                    onChange={setLetterheadInset}
                   />
                 </div>
+              </div>
+              <div className="flex justify-end border-t border-gray-100 px-5 py-3">
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmLetterheadPlacement()}
+                  disabled={!letterheadPlacementDirty || isSavingLetterheadPlacement}
+                  className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isSavingLetterheadPlacement
+                    ? "Saving…"
+                    : "Confirm Placement"}
+                </button>
               </div>
             </motion.div>
           </motion.div>

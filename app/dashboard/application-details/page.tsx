@@ -86,6 +86,10 @@ import {
 import { resolveApplicationUrlsKey } from "@/app/utils/applicationPdfUrlKeys";
 import { resolveOwnerEntityTypeForDesignation } from "@/app/utils/applicantRecordFields";
 import { templateTypeLicenseUrlKeys } from "@/app/utils/consultantTemplateTokens";
+import {
+  parseLetterheadContentInset,
+  type LetterheadContentInset,
+} from "@/app/utils/letterheadContentInset";
 import type { TemplateFields, TemplateType } from "@/app/templates/templateGenerators";
 import {
   type ApplicationPreviewSource,
@@ -799,6 +803,16 @@ function pickLetterheadUrlFromMeta(meta: unknown): string | undefined {
   return undefined;
 }
 
+function pickLetterheadInsetFromMeta(
+  meta: unknown
+): LetterheadContentInset | null {
+  if (!meta || typeof meta !== "object") return null;
+  const m = meta as Record<string, unknown>;
+  return parseLetterheadContentInset(
+    m.letterhead_content_inset ?? m.letterheadContentInset
+  );
+}
+
 function normalizeLookupId(value: unknown): string {
   if (value === null || value === undefined) return "";
   const s = String(value).trim();
@@ -993,6 +1007,7 @@ async function buildApplicationPreviewContext(
   // Acceptance letters print on the appointed consultant's letterhead, so this is
   // only filled from the server-resolved consultant profile (never the viewer's own).
   let consultantLetterheadUrl = "";
+  let consultantLetterheadInset: LetterheadContentInset | null = null;
   const ownerApplicants = (projectData?.applicant_details?.applicants || []).filter((a) =>
     isOwnerApplicantType(a.applicantType || a.applicant_type || "")
   );
@@ -1029,6 +1044,8 @@ async function buildApplicationPreviewContext(
     ownerApplicant?.letterhead_url?.trim() ||
     ownerApplicant?.letterheadUrl?.trim() ||
     pickLetterheadUrlFromMeta(ownerApplicant);
+  let ownerLetterheadInset =
+    pickLetterheadInsetFromMeta(ownerApplicant);
   let clientAddressLine1 =
     ownerApplicant?.address_line1?.trim() ||
     (ownerApplicant as { addressLine1?: string } | undefined)?.addressLine1?.trim() ||
@@ -1067,11 +1084,13 @@ async function buildApplicationPreviewContext(
     const nextConsultantMobile = pickConsultantMobileFromMeta(meta);
     const nextConsultantEmail = pickConsultantEmailFromMeta(meta);
     const nextLetterheadUrl = pickLetterheadUrlFromMeta(meta);
+    const nextLetterheadInset = pickLetterheadInsetFromMeta(meta);
 
     // Appointed profile is authoritative: empty letterhead must clear any prior URL
     // (e.g. viewer Architect letterhead must not stick on SE acceptance).
     if (isAppointedConsultantProfile) {
       consultantLetterheadUrl = nextLetterheadUrl || "";
+      consultantLetterheadInset = nextLetterheadInset;
     }
     if ((prefer || !coaRegNo) && nextCoaRegNo) coaRegNo = nextCoaRegNo;
     if ((prefer || !coaExpiryDate) && nextCoaExpiryDate) coaExpiryDate = nextCoaExpiryDate;
@@ -1209,6 +1228,10 @@ async function buildApplicationPreviewContext(
       const resolvedLetterheadUrl = pickLetterheadUrlFromMeta(ownerMeta);
       if (resolvedLetterheadUrl) ownerLetterheadUrl = resolvedLetterheadUrl;
     }
+    if (!ownerLetterheadInset) {
+      const resolvedInset = pickLetterheadInsetFromMeta(ownerMeta);
+      if (resolvedInset) ownerLetterheadInset = resolvedInset;
+    }
     if (!clientAddressLine1) {
       const resolved = pickAddressLineFromMeta(ownerMeta, 1);
       if (resolved) clientAddressLine1 = resolved;
@@ -1339,6 +1362,8 @@ async function buildApplicationPreviewContext(
     clientPincode,
     ownerLetterheadUrl,
     consultantLetterheadUrl,
+    ownerLetterheadInset,
+    consultantLetterheadInset,
     ...(inputCatalogDocument
       ? { resolvedCatalogDocument: inputCatalogDocument }
       : {}),

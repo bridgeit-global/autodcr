@@ -20,6 +20,12 @@ import {
   normalizePhone,
   REGISTRATION_NUMBER_META_BY_TYPE,
 } from "@/app/utils/consultantRegistrationShared";
+import LetterheadContentAreaOverlay from "@/app/components/LetterheadContentAreaOverlay";
+import {
+  DEFAULT_LETTERHEAD_CONTENT_INSET,
+  letterheadInsetsEqual,
+  type LetterheadContentInset,
+} from "@/app/utils/letterheadContentInset";
 
 export type PartialRegistrationSuccess = {
   user_id: string;
@@ -111,6 +117,11 @@ export default function ConsultantPartialRegistrationModal({
   );
   const [isLetterheadModalOpen, setIsLetterheadModalOpen] = useState(false);
   const [hasViewedLetterhead, setHasViewedLetterhead] = useState(false);
+  const [letterheadInset, setLetterheadInset] = useState<LetterheadContentInset>(
+    DEFAULT_LETTERHEAD_CONTENT_INSET
+  );
+  const [letterheadInsetConfirmed, setLetterheadInsetConfirmed] =
+    useState<LetterheadContentInset | null>(null);
   const [identityExtracted, setIdentityExtracted] = useState(false);
   const [aadhaarCardFile, setAadhaarCardFile] = useState<File | null>(null);
   const [panCardFile, setPanCardFile] = useState<File | null>(null);
@@ -207,6 +218,8 @@ export default function ConsultantPartialRegistrationModal({
     setLetterheadPreviewUrl(null);
     setIsLetterheadModalOpen(false);
     setHasViewedLetterhead(false);
+    setLetterheadInset(DEFAULT_LETTERHEAD_CONTENT_INSET);
+    setLetterheadInsetConfirmed(null);
     setIdentityExtracted(false);
     setAadhaarCardFile(null);
     setPanCardFile(null);
@@ -295,6 +308,8 @@ export default function ConsultantPartialRegistrationModal({
       if (letterheadPreviewUrl) URL.revokeObjectURL(letterheadPreviewUrl);
       setLetterheadFile(file);
       setLetterheadPreviewUrl(objectUrl);
+      setLetterheadInset(DEFAULT_LETTERHEAD_CONTENT_INSET);
+      setLetterheadInsetConfirmed(null);
       setHasViewedLetterhead(false);
       setIsLetterheadModalOpen(true);
       setErrors((prev) => {
@@ -322,14 +337,29 @@ export default function ConsultantPartialRegistrationModal({
     }
     setIsLetterheadModalOpen(false);
     setHasViewedLetterhead(false);
+    setLetterheadInset(DEFAULT_LETTERHEAD_CONTENT_INSET);
+    setLetterheadInsetConfirmed(null);
   };
 
-  const closeLetterheadModal = () => {
+  const dismissLetterheadModal = () => {
     setIsLetterheadModalOpen(false);
+    setLetterheadInset(
+      letterheadInsetConfirmed ?? DEFAULT_LETTERHEAD_CONTENT_INSET
+    );
+  };
+
+  const confirmLetterheadPlacement = () => {
     if (letterheadPreviewUrl) {
+      setLetterheadInsetConfirmed(letterheadInset);
       setHasViewedLetterhead(true);
     }
+    setIsLetterheadModalOpen(false);
   };
+
+  const letterheadPlacementDirty = !letterheadInsetsEqual(
+    letterheadInset,
+    letterheadInsetConfirmed ?? DEFAULT_LETTERHEAD_CONTENT_INSET
+  );
 
   const validate = (): boolean => {
     const next: Record<string, string> = {};
@@ -529,6 +559,9 @@ export default function ConsultantPartialRegistrationModal({
         JSON.stringify({
           ...formData,
           skipIdentityDocuments: skippedIdentityDocs,
+          ...(letterheadInsetConfirmed
+            ? { letterhead_content_inset: letterheadInsetConfirmed }
+            : {}),
         })
       );
       if (letterheadFile) {
@@ -1609,7 +1642,7 @@ export default function ConsultantPartialRegistrationModal({
             {isLetterheadModalOpen && (
               <motion.div
                 className="fixed inset-0 z-[9999] flex justify-center items-start bg-black/50 backdrop-blur-sm p-4 pt-10"
-                onClick={closeLetterheadModal}
+                onClick={dismissLetterheadModal}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
@@ -1626,15 +1659,15 @@ export default function ConsultantPartialRegistrationModal({
                   <div className="flex justify-between items-center p-6 border-b">
                     <div>
                       <h2 className="text-2xl font-bold text-black">
-                        Letterhead Preview - Assigned Placement Demo
+                        Letterhead Preview — Place Content Area
                       </h2>
                       <p className="text-sm text-gray-600 mt-1">
-                        This is a demo showing where your letterhead will be
-                        placed in the system.
+                        Drag the blue box to where document content should appear.
+                        Size is fixed; only position can change.
                       </p>
                     </div>
                     <button
-                      onClick={closeLetterheadModal}
+                      onClick={dismissLetterheadModal}
                       className="text-2xl font-bold text-gray-700 hover:text-black transition-colors"
                       aria-label="Close modal"
                     >
@@ -1657,17 +1690,22 @@ export default function ConsultantPartialRegistrationModal({
                           alt="Letterhead Preview"
                           className="absolute inset-0 w-full h-full object-contain"
                         />
-                        <div
-                          className="absolute rounded-xl border-2 border-blue-400 bg-blue-50/40"
-                          style={{
-                            top: "14%",
-                            bottom: "14%",
-                            left: "8%",
-                            right: "8%",
-                          }}
+                        <LetterheadContentAreaOverlay
+                          inset={letterheadInset}
+                          onChange={setLetterheadInset}
                         />
                       </div>
                     </div>
+                  </div>
+                  <div className="p-4 border-t flex justify-end">
+                    <button
+                      type="button"
+                      onClick={confirmLetterheadPlacement}
+                      disabled={!letterheadPlacementDirty}
+                      className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white font-medium hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Confirm Placement
+                    </button>
                   </div>
                 </motion.div>
               </motion.div>
