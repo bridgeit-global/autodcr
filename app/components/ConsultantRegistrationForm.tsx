@@ -29,6 +29,12 @@ import {
   REGISTRATION_NUMBER_META_BY_TYPE,
 } from "@/app/utils/consultantRegistrationShared";
 import { isValidIndianPincode } from "@/app/utils/pincode";
+import LetterheadContentAreaOverlay from "@/app/components/LetterheadContentAreaOverlay";
+import {
+  DEFAULT_LETTERHEAD_CONTENT_INSET,
+  letterheadInsetsEqual,
+  type LetterheadContentInset,
+} from "@/app/utils/letterheadContentInset";
 
 interface ConsultantRegistrationFormProps {
   title?: string;
@@ -50,6 +56,11 @@ const ConsultantRegistrationForm: React.FC<ConsultantRegistrationFormProps> = ({
   const [letterheadPreviewUrl, setLetterheadPreviewUrl] = useState<string | null>(null);
   const [isPDFModalOpen, setIsPDFModalOpen] = useState(false);
   const [hasViewedLetterhead, setHasViewedLetterhead] = useState(false);
+  const [letterheadInset, setLetterheadInset] = useState<LetterheadContentInset>(
+    DEFAULT_LETTERHEAD_CONTENT_INSET
+  );
+  const [letterheadInsetConfirmed, setLetterheadInsetConfirmed] =
+    useState<LetterheadContentInset | null>(null);
   
   // Phone OTP verification state
   const [showPhoneOTPModal, setShowPhoneOTPModal] = useState(false);
@@ -739,7 +750,8 @@ I hereby declare that I have read, understood, and agree to comply with all the 
       }
       setLetterheadPreviewUrl(objectUrl);
 
-      // Reset viewed state and open modal
+      setLetterheadInset(DEFAULT_LETTERHEAD_CONTENT_INSET);
+      setLetterheadInsetConfirmed(null);
       setHasViewedLetterhead(false);
       setIsPDFModalOpen(true);
     };
@@ -771,7 +783,29 @@ I hereby declare that I have read, understood, and agree to comply with all the 
       setLetterheadPreviewUrl(null);
     }
     setHasViewedLetterhead(false);
+    setLetterheadInset(DEFAULT_LETTERHEAD_CONTENT_INSET);
+    setLetterheadInsetConfirmed(null);
   };
+
+  const dismissLetterheadModal = () => {
+    setIsPDFModalOpen(false);
+    setLetterheadInset(
+      letterheadInsetConfirmed ?? DEFAULT_LETTERHEAD_CONTENT_INSET
+    );
+  };
+
+  const confirmLetterheadPlacement = () => {
+    if (letterheadPreviewUrl) {
+      setLetterheadInsetConfirmed(letterheadInset);
+      setHasViewedLetterhead(true);
+    }
+    setIsPDFModalOpen(false);
+  };
+
+  const letterheadPlacementDirty = !letterheadInsetsEqual(
+    letterheadInset,
+    letterheadInsetConfirmed ?? DEFAULT_LETTERHEAD_CONTENT_INSET
+  );
 
   // Upload file to Supabase Storage using idempotent method (hash-based)
   // For letterhead and photos, use idempotent upload
@@ -1850,6 +1884,9 @@ I hereby declare that I have read, understood, and agree to comply with all the 
           pan_card_url: panCardUrl,
           license_certificate_url: certificateUrl,
           letterhead_url: letterheadUrl,
+          ...(letterheadInsetConfirmed
+            ? { letterhead_content_inset: letterheadInsetConfirmed }
+            : {}),
             registration_date: formData.registrationDate,
             declaration_accepted: formData.acceptDeclaration,
             registration_status: 'complete',
@@ -3737,12 +3774,7 @@ I hereby declare that I have read, understood, and agree to comply with all the 
             {isPDFModalOpen && (
               <motion.div
                 className="fixed inset-0 z-[9999] flex justify-center items-start bg-black/50 backdrop-blur-sm p-4 pt-10"
-                onClick={() => {
-                  setIsPDFModalOpen(false);
-                  if (letterheadPreviewUrl) {
-                    setHasViewedLetterhead(true);
-                  }
-                }}
+                onClick={dismissLetterheadModal}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
@@ -3759,19 +3791,15 @@ I hereby declare that I have read, understood, and agree to comply with all the 
                   <div className="flex items-center justify-between border-b border-gray-100 bg-brand-navy px-6 py-4">
                     <div>
                       <h2 className="text-lg font-semibold text-white">
-                        Letterhead Preview
+                        Letterhead Preview — Place Content Area
                       </h2>
                       <p className="mt-0.5 text-sm text-white/70">
-                        This is a demo showing where your letterhead will be placed.
+                        Drag the blue box to where document content should appear.
+                        Size is fixed; only position can change.
                       </p>
                     </div>
                     <button
-                      onClick={() => {
-                        setIsPDFModalOpen(false);
-                        if (letterheadPreviewUrl) {
-                          setHasViewedLetterhead(true);
-                        }
-                      }}
+                      onClick={dismissLetterheadModal}
                       className="text-2xl font-bold text-white/80 transition-colors hover:text-white"
                       aria-label="Close modal"
                     >
@@ -3794,13 +3822,22 @@ I hereby declare that I have read, understood, and agree to comply with all the 
                           alt="Letterhead Preview"
                           className="absolute inset-0 w-full h-full object-contain"
                         />
-                        {/* Blue content area overlay (simulating where content will appear) */}
-                        <div
-                          className="absolute rounded-xl border-2 border-blue-400 bg-blue-50/40"
-                          style={{ top: "14%", bottom: "14%", left: "8%", right: "8%" }}
+                        <LetterheadContentAreaOverlay
+                          inset={letterheadInset}
+                          onChange={setLetterheadInset}
                         />
                       </div>
                     </div>
+                  </div>
+                  <div className="p-4 border-t flex justify-end">
+                    <button
+                      type="button"
+                      onClick={confirmLetterheadPlacement}
+                      disabled={!letterheadPlacementDirty}
+                      className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white font-medium hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Confirm Placement
+                    </button>
                   </div>
                 </motion.div>
               </motion.div>

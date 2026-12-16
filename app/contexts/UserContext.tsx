@@ -12,6 +12,8 @@ interface UserContextType {
   loading: boolean;
   error: string | null;
   fetchUserMetadata: () => Promise<void>;
+  /** Merge into in-memory + localStorage metadata without waiting on a stale JWT. */
+  patchUserMetadata: (patch: UserMetadata) => void;
   clearUserMetadata: () => void;
 }
 
@@ -22,7 +24,7 @@ const UserContext = createContext<UserContextType | undefined>(undefined);
  * 
  * Usage:
  * ```tsx
- * const { userMetadata, loading, error, fetchUserMetadata, clearUserMetadata } = useUserMetadata();
+ * const { userMetadata, loading, error, fetchUserMetadata, patchUserMetadata, clearUserMetadata } = useUserMetadata();
  * 
  * // Access metadata properties
  * const consultantType = userMetadata?.consultant_type;
@@ -118,6 +120,18 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
     }
   };
 
+  const patchUserMetadata = (patch: UserMetadata) => {
+    setUserMetadata((prev) => {
+      const next = { ...(prev || {}), ...patch };
+      try {
+        localStorage.setItem("userMetadata", JSON.stringify(next));
+      } catch {
+        /* ignore quota / private mode */
+      }
+      return next;
+    });
+  };
+
   const clearUserMetadata = () => {
     setUserMetadata(null);
     setError(null);
@@ -131,6 +145,7 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
         loading,
         error,
         fetchUserMetadata,
+        patchUserMetadata,
         clearUserMetadata,
       }}
     >

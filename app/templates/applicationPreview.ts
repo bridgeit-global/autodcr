@@ -28,6 +28,12 @@ import {
   type CorrespondenceOfficesByAuthority,
 } from "@/app/utils/resolveBuildingProposalOffice";
 import { resolveFireBrigadeOffice } from "@/app/utils/resolveFireBrigadeOffice";
+import {
+  formatPt,
+  insetToPageMarginsPt,
+  parseLetterheadContentInset,
+  type LetterheadContentInset,
+} from "@/app/utils/letterheadContentInset";
 import { supabase } from "@/app/utils/supabase";
 import {
   applyCatalogFieldOverrides,
@@ -85,6 +91,10 @@ export type ApplicationPreviewSource = {
   ownerLetterheadUrl?: string | null;
   /** Appointed consultant's letterhead — used instead of the owner's on acceptance letters. */
   consultantLetterheadUrl?: string | null;
+  /** Saved content-area inset for the owner letterhead (page %). Missing = legacy defaults. */
+  ownerLetterheadInset?: LetterheadContentInset | null;
+  /** Saved content-area inset for the appointed consultant letterhead (page %). */
+  consultantLetterheadInset?: LetterheadContentInset | null;
   ownerDebug?: unknown;
   consultantAddressLine1?: string | null;
   consultantAddressLine2?: string | null;
@@ -223,6 +233,36 @@ function resolveLetterheadUrlForVariant(
           : "owner");
   if (letterheadSource === "owner") return ownerLetterheadUrl;
   return consultantLetterheadUrl;
+}
+
+/**
+ * Content-area inset follows the same assigned-party rules as the letterhead URL.
+ * Missing/invalid → null (injectPaginatedStyles keeps hardcoded margins).
+ */
+function resolveLetterheadInsetForVariant(
+  source?: ApplicationPreviewSource,
+  opts?: {
+    preferConsultant?: boolean;
+    letterheadSource?: CatalogLetterheadSource | null;
+    catalogDocument?: ApplicationCatalogDocument | null;
+  }
+): LetterheadContentInset | null {
+  const isAcceptanceLetter =
+    (source?.letterVariant ?? source?.architectHtmlVariant) === "acceptance";
+  const letterheadSource: CatalogLetterheadSource =
+    opts?.letterheadSource ??
+    (opts?.catalogDocument
+      ? catalogDocumentLetterheadSource(opts.catalogDocument)
+      : source?.resolvedCatalogDocument
+        ? catalogDocumentLetterheadSource(source.resolvedCatalogDocument)
+        : opts?.preferConsultant || isAcceptanceLetter
+          ? "consultant"
+          : "owner");
+  const raw =
+    letterheadSource === "owner"
+      ? source?.ownerLetterheadInset
+      : source?.consultantLetterheadInset;
+  return parseLetterheadContentInset(raw);
 }
 
 /** Pincode for EEBP acceptance “Mumbai - …” line (project info or BP address line 3). */
@@ -2230,7 +2270,11 @@ function injectPaginatedStyles(
   html: string,
   templateType?: TemplateType,
   ownerLetterheadUrl?: string | null,
-  opts?: { showLetterhead?: boolean; letterLayout?: boolean }
+  opts?: {
+    showLetterhead?: boolean;
+    letterLayout?: boolean;
+    letterheadContentInset?: LetterheadContentInset | null;
+  }
 ): string {
   const showLetterhead = opts?.showLetterhead !== false;
   html = prependFloatingSavedPdfQrIntoLetterRoot(html);
@@ -2382,7 +2426,7 @@ function injectPaginatedStyles(
   const effectivePageMarginTopFirst = useLetterheadFirstPageClearance
     ? "115pt"
     : pageMarginTopFirst;
-  const pageMarginLeft =
+  let pageMarginLeft =
     isFormGridSheet && !reserveLetterheadChrome
       ? formGridMarginLeft
       : useArchitectLayout
@@ -2390,7 +2434,7 @@ function injectPaginatedStyles(
         : letterLayout
           ? "56pt"
           : "18pt";
-  const pageMarginRight =
+  let pageMarginRight =
     isFormGridSheet && !reserveLetterheadChrome
       ? formGridMarginRight
       : useArchitectLayout
@@ -2398,7 +2442,7 @@ function injectPaginatedStyles(
         : letterLayout
           ? "42pt"
           : "18pt";
-  const contentPaddingLeft =
+  let contentPaddingLeft =
     isFormGridSheet && !reserveLetterheadChrome
       ? "0"
       : useArchitectLayout
@@ -2406,7 +2450,7 @@ function injectPaginatedStyles(
         : letterLayout
           ? "56pt"
           : "18pt";
-  const contentPaddingRight =
+  let contentPaddingRight =
     isFormGridSheet && !reserveLetterheadChrome
       ? "0"
       : useArchitectLayout
@@ -2414,6 +2458,46 @@ function injectPaginatedStyles(
         : letterLayout
           ? "42pt"
           : "18pt";
+
+  /*
+   * User-placed content area (letterhead_content_inset). Legacy profiles with no
+   * inset keep the hardcoded margins above. Custom inset drives @page margins so
+   * content sits inside the dragged blue box; content padding stays 0 to avoid
+   * double inset.
+   */
+  const customInset =
+    reserveLetterheadChrome && opts?.letterheadContentInset
+      ? parseLetterheadContentInset(opts.letterheadContentInset)
+      : null;
+  let resolvedPageMarginTopFirst = effectivePageMarginTopFirst;
+  let resolvedPageMarginBottom = pageMarginBottom;
+  let resolvedContentPaddingTop = contentPaddingTop;
+  let resolvedContentPaddingBottom = contentPaddingBottom;
+  if (customInset) {
+    const pageWidthPt = wantsA3Page
+      ? A4_PAGE_HEIGHT_PT
+      : wantsLandscapePage
+        ? A4_PAGE_HEIGHT_PT
+        : A4_PAGE_WIDTH_PT;
+    const pageHeightPt = wantsA3Page
+      ? 1190.55
+      : wantsLandscapePage
+        ? A4_PAGE_WIDTH_PT
+        : A4_PAGE_HEIGHT_PT;
+    const margins = insetToPageMarginsPt(
+      customInset,
+      pageWidthPt,
+      pageHeightPt
+    );
+    resolvedPageMarginTopFirst = formatPt(margins.topPt);
+    resolvedPageMarginBottom = formatPt(margins.bottomPt);
+    pageMarginLeft = formatPt(margins.leftPt);
+    pageMarginRight = formatPt(margins.rightPt);
+    contentPaddingLeft = "0";
+    contentPaddingRight = "0";
+    resolvedContentPaddingTop = "0pt";
+    resolvedContentPaddingBottom = "0pt";
+  }
 
   const acceptanceLetterBodyPagedCss =
     metaHtml.includes("eeb-tab-line") || metaHtml.includes("acceptance-letter-body")
@@ -2692,7 +2776,7 @@ function injectPaginatedStyles(
      letterhead branding/footer and naturally continues on page 2. */
   @page {
     size: ${pageSizeCss};
-    margin: ${pageMarginTop} ${pageMarginRight} ${pageMarginBottom} ${pageMarginLeft};
+    margin: ${pageMarginTop} ${pageMarginRight} ${resolvedPageMarginBottom} ${pageMarginLeft};
     @bottom-center {
       content: "Page " counter(page) " of " counter(pages);
       font-family: 'Carlito', 'Calibri', 'Helvetica', sans-serif;
@@ -2704,11 +2788,11 @@ function injectPaginatedStyles(
     }
   }
   @page :first {
-    margin: ${effectivePageMarginTopFirst} ${pageMarginRight} ${pageMarginBottom} ${pageMarginLeft};
+    margin: ${resolvedPageMarginTopFirst} ${pageMarginRight} ${resolvedPageMarginBottom} ${pageMarginLeft};
   }
   @page WordSection1 {
     size: ${pageSizeCss};
-    margin: ${pageMarginTop} ${pageMarginRight} ${pageMarginBottom} ${pageMarginLeft};
+    margin: ${pageMarginTop} ${pageMarginRight} ${resolvedPageMarginBottom} ${pageMarginLeft};
     @bottom-center {
       content: "Page " counter(page) " of " counter(pages);
       font-family: 'Carlito', 'Calibri', 'Helvetica', sans-serif;
@@ -2719,7 +2803,7 @@ function injectPaginatedStyles(
     }
   }
   @page WordSection1:first {
-    margin: ${effectivePageMarginTopFirst} ${pageMarginRight} ${pageMarginBottom} ${pageMarginLeft};
+    margin: ${resolvedPageMarginTopFirst} ${pageMarginRight} ${resolvedPageMarginBottom} ${pageMarginLeft};
   }
 
   /*
@@ -2756,7 +2840,7 @@ function injectPaginatedStyles(
   /* Fixed, global page content frame for paged preview (all templates).
      This avoids per-template padding differences between page 1 and 2. */
   .pagedjs_page_content {
-    padding: ${contentPaddingTop} ${contentPaddingRight} ${contentPaddingBottom} ${contentPaddingLeft} !important;
+    padding: ${resolvedContentPaddingTop} ${contentPaddingRight} ${resolvedContentPaddingBottom} ${contentPaddingLeft} !important;
     box-sizing: border-box !important;
   }
 
@@ -3794,9 +3878,16 @@ export async function generateApplicationPreviewHtml(
     ? catalogDoc.letter_variant === "appointment" ||
       catalogDoc.letter_variant === "acceptance"
     : htmlLooksLikeAppointmentLetter(rawHtml);
+  const letterheadContentInset = showLetterhead
+    ? resolveLetterheadInsetForVariant(source, {
+        letterheadSource,
+        catalogDocument: catalogDoc,
+      })
+    : null;
   return injectPaginatedStyles(rawHtml, templateType, letterheadUrl, {
     showLetterhead,
     letterLayout,
+    letterheadContentInset,
   });
 }
 

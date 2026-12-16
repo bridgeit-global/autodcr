@@ -23,6 +23,7 @@ import {
   getSupabasePublicAnonKey,
   getSupabasePublicUrl,
 } from "@/app/utils/supabaseEnv";
+import { parseLetterheadContentInset } from "@/app/utils/letterheadContentInset";
 
 function requiredString(value: unknown, label: string): string {
   const v = String(value ?? "").trim();
@@ -368,6 +369,10 @@ export async function POST(request: NextRequest) {
         );
         uploadedPaths.push(letterheadUpload.path);
         metadataWithDocuments.letterhead_url = letterheadUpload.url;
+        const inset = parseLetterheadContentInset(body.letterhead_content_inset);
+        if (inset) {
+          metadataWithDocuments.letterhead_content_inset = inset;
+        }
       }
 
       if (!skipIdentityDocuments) {

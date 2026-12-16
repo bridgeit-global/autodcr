@@ -22,6 +22,7 @@ import {
   getSupabasePublicAnonKey,
   getSupabasePublicUrl,
 } from "@/app/utils/supabaseEnv";
+import { parseLetterheadContentInset } from "@/app/utils/letterheadContentInset";
 
 const CONSULTANT_CERTIFICATE_STORAGE_BY_TYPE: Record<string, string> = {
   Architect: "coa_certificate",
@@ -439,6 +440,10 @@ export async function POST(request: NextRequest) {
         );
         uploadedPaths.push(letterheadUpload.path);
         metadataWithDocuments.letterhead_url = letterheadUpload.url;
+        const inset = parseLetterheadContentInset(body.letterhead_content_inset);
+        if (inset) {
+          metadataWithDocuments.letterhead_content_inset = inset;
+        }
       }
 
       if (!skipIdentityDocuments) {

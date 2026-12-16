@@ -693,6 +693,14 @@ export default function ApplicantDetailsPage() {
               row.letterhead_url,
               row.user_metadata?.letterhead_url
             ) || undefined,
+          ...(row.user_metadata?.letterhead_content_inset ||
+          row.letterhead_content_inset
+            ? {
+                letterhead_content_inset:
+                  row.user_metadata?.letterhead_content_inset ||
+                  row.letterhead_content_inset,
+              }
+            : {}),
           first_name:
             pickText(row.first_name, row.user_metadata?.first_name) || undefined,
           middle_name:
@@ -1255,6 +1263,9 @@ export default function ApplicantDetailsPage() {
         entity_type: entityType || undefined,
         letterhead_url:
           pickText(meta.letterhead_url, meta.letterheadUrl) || undefined,
+        ...(meta.letterhead_content_inset
+          ? { letterhead_content_inset: meta.letterhead_content_inset }
+          : {}),
         first_name: pickText(meta.first_name) || undefined,
         middle_name: pickText(meta.middle_name) || undefined,
         last_name: pickText(meta.last_name) || undefined,
