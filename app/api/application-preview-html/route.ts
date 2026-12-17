@@ -694,7 +694,7 @@ async function injectSavedPdfQrHtml(
      background-image so those rules never apply (see injectPaginatedStyles #app-saved-pdf-qr). */
   const qrBox = `<div id="app-saved-pdf-qr" class="application-saved-pdf-qr-pixel" role="img" aria-label="Scan to open saved application PDF" style='width:112px!important;height:112px!important;max-width:112px!important;max-height:112px!important;min-width:112px!important;min-height:112px!important;flex:none!important;flex-grow:0!important;flex-shrink:0!important;align-self:flex-start!important;box-sizing:border-box!important;display:inline-block!important;overflow:hidden!important;line-height:0!important;background-image:url(${JSON.stringify(qrDataUrl)})!important;background-size:contain!important;background-repeat:no-repeat!important;background-position:center!important;background-color:#ffffff!important;vertical-align:top!important;'></div>`;
 
-  const qrRightColumn = `<div class="application-saved-pdf-qr-fallback" style="display:flex!important;flex-direction:column!important;align-items:flex-end!important;gap:4px!important;margin:0!important;padding:0!important;border:none!important;width:132px!important;max-width:132px!important;min-width:0!important;box-sizing:border-box!important;"><span style="font-size:9px;color:#374151;">Saved application PDF</span>${qrBox}</div>`;
+  const qrRightColumn = `<div class="application-saved-pdf-qr-fallback" style="display:flex!important;flex-direction:column!important;align-items:flex-end!important;gap:4px!important;margin:0!important;padding:0!important;border:none!important;width:132px!important;max-width:132px!important;min-width:0!important;box-sizing:border-box!important;"><span style="font-size:11pt;color:#374151;">Saved application PDF</span>${qrBox}</div>`;
 
   const hadSentinel = qrSentinels.some((token) => html.includes(token));
   const cleaned = stripExistingQrBlocks(html);
@@ -715,7 +715,7 @@ async function injectSavedPdfQrHtml(
   }
 
   /* 3) Universal page-1 fallback for catalog forms without a sentinel. */
-  const fallback = `<div class="application-saved-pdf-qr-fallback application-saved-pdf-qr-firstpage-wrap" style="display:flex!important;flex-direction:column!important;align-items:flex-end!important;gap:4px!important;margin:12px 0 10px auto!important;padding:0!important;border:none!important;width:132px!important;max-width:132px!important;min-width:0!important;box-sizing:border-box!important;"><span style="font-size:9px;color:#374151;">Saved application PDF</span>${qrBox}</div>`;
+  const fallback = `<div class="application-saved-pdf-qr-fallback application-saved-pdf-qr-firstpage-wrap" style="display:flex!important;flex-direction:column!important;align-items:flex-end!important;gap:4px!important;margin:12px 0 10px auto!important;padding:0!important;border:none!important;width:132px!important;max-width:132px!important;min-width:0!important;box-sizing:border-box!important;"><span style="font-size:11pt;color:#374151;">Saved application PDF</span>${qrBox}</div>`;
   return insertMarkupAfterBodyOpen(cleaned, fallback);
 }
 

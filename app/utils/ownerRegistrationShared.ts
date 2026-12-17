@@ -5,6 +5,10 @@ import {
   normalizePhone,
   normalizeRegNo,
 } from "@/app/utils/consultantRegistrationShared";
+import {
+  isValidEntitySignerForType,
+  ownerRequiresEntitySignerPicker,
+} from "@/app/utils/applicantRecordFields";
 
 export const INDIVIDUAL_ENTITY_TYPE = "Individual";
 
@@ -217,6 +221,7 @@ export type PartialOwnerPayload = {
   govtRegistrationNo?: string;
   govtRegistrationDate?: string;
   letterheadUrl?: string;
+  entitySigner?: string;
 };
 
 export function getOwnerRegistrationNumberFromMetadata(
@@ -275,6 +280,14 @@ export function buildPartialOwnerMetadata(
     status: "pending",
     ...(data.letterheadUrl ? { letterhead_url: data.letterheadUrl } : {}),
   };
+
+  if (
+    ownerRequiresEntitySignerPicker(data.entityType) &&
+    data.entitySigner?.trim() &&
+    isValidEntitySignerForType(data.entityType, data.entitySigner)
+  ) {
+    base.entity_signer = data.entitySigner.trim();
+  }
 
   switch (data.entityType) {
     case "Proprietorship":
@@ -390,11 +403,13 @@ export function ownerMetadataToFormFields(
     departmentName: String(meta.department_name || ""),
     govtRegistrationNo: String(meta.govt_registration_no || ""),
     govtRegistrationDate: String(meta.govt_registration_date || ""),
+    entitySigner: String(meta.entity_signer || ""),
   };
 }
 
 export const PARTIAL_OWNER_LOCKED_FIELDS = new Set([
   "entityType",
+  "entitySigner",
   "entityName",
   "firstName",
   "middleName",

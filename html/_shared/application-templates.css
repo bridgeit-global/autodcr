@@ -4,7 +4,7 @@
  * Edit here once; keep per-template <style> blocks for overrides only.
  *
  * Letter typography contract (reference: Consultant Appointment Letter.pdf):
- * - body 10pt / line-height 1.5 (within-para baselines ~1.5× font)
+ * - body size via --application-letter-body-font-size (see applicationLetterTypography.ts)
  * - block paragraphs: margin-bottom 0.5em (Subject/Project/Ref rows, Sir/Madam,
  *   opening, closing); list items stay continuous (lh 1.5, no extra after each li)
  * - Word-style inter-word justify: p.opening, li, .subject-text, .field-value,
@@ -13,8 +13,15 @@
  *   colon in .field-colon / .meta-colon; values start on one vertical line
  * - shared value column: --letter-lead-col 0.6in for To address + Sub/Project/Ref
  * - break after To: .to-label padding-bottom + optional blank first .to-content line
- * Forms use injectPaginatedStyles global letter typography (10pt / 1.5 + same justify).
+ * Forms use injectPaginatedStyles global letter typography (same vars / 1.5 + justify).
  */
+
+:root {
+  /* Fallback if injectPaginatedStyles has not run; see applicationLetterTypography.ts */
+  --application-letter-body-font-size:11pt;
+  --application-letter-title-font-size:11pt;
+  --application-letter-note-font-size:11pt;
+}
 
  /* Page margins are owned by injectPaginatedStyles (Paged.js). Keep @page size
     only — non-zero margins here fight the letterhead chrome and leave a large
@@ -32,7 +39,7 @@
     margin: 0;
     padding: 0;
     font-family: Arial, Helvetica, sans-serif;
-    font-size: 10pt;
+    font-size: var(--application-letter-body-font-size);
     line-height: 1.5;
     color: #000;
     /* Letterhead is painted on `.pagedjs_pagebox` only. Do not put a tokenized
@@ -68,7 +75,7 @@
   .page li,
   .page td,
   .page .eeb-tab-line {
-    font-size: 10pt;
+    font-size: var(--application-letter-body-font-size);
   }
   
   .top-row,
@@ -84,7 +91,7 @@
   .signature-line,
   .meta-line,
   .cc-note {
-    font-size: 10pt;
+    font-size: var(--application-letter-body-font-size);
   }
   
   .top-row,

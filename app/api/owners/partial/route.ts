@@ -20,6 +20,10 @@ import {
   type PrincipalAccountRole,
 } from "@/app/utils/ownerRegistrationShared";
 import {
+  isValidEntitySignerForType,
+  ownerRequiresEntitySignerPicker,
+} from "@/app/utils/applicantRecordFields";
+import {
   getSupabasePublicAnonKey,
   getSupabasePublicUrl,
 } from "@/app/utils/supabaseEnv";
@@ -113,6 +117,22 @@ export async function POST(request: NextRequest) {
       !(OWNER_ENTITY_TYPE_OPTIONS as readonly string[]).includes(entityType)
     ) {
       return NextResponse.json({ error: "Invalid entity type" }, { status: 400 });
+    }
+
+    const entitySignerRaw = String(body.entitySigner || "").trim();
+    if (ownerRequiresEntitySignerPicker(entityType)) {
+      if (!entitySignerRaw) {
+        return NextResponse.json(
+          { error: "Entity signer is required" },
+          { status: 400 }
+        );
+      }
+      if (!isValidEntitySignerForType(entityType, entitySignerRaw)) {
+        return NextResponse.json(
+          { error: "Invalid entity signer" },
+          { status: 400 }
+        );
+      }
     }
 
     const skipIdentityDocuments = body.skipIdentityDocuments === true;
@@ -268,6 +288,7 @@ export async function POST(request: NextRequest) {
       govtRegistrationNo: String(body.govtRegistrationNo || "").trim() || undefined,
       govtRegistrationDate:
         String(body.govtRegistrationDate || "").trim() || undefined,
+      entitySigner: entitySignerRaw || undefined,
     };
     if (primaryReg) {
       (payload as Record<string, string>)[mapping.formField] = primaryReg;

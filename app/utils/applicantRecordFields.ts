@@ -132,6 +132,58 @@ export function entityTypeToSignatoryDesignation(entityType: string): string {
   }
 }
 
+export const ENTITY_SIGNER_AUTHORIZED_LABEL = "Authorized Signatory";
+
+/** Entity types that show the Entity Signer dropdown (not Proprietorship / Individual). */
+export function ownerRequiresEntitySignerPicker(entityType: string): boolean {
+  return entitySignerOptionsForType(entityType).length > 0;
+}
+
+export function entitySignerOptionsForType(
+  entityType: string
+): { value: string; label: string }[] {
+  const role = entityTypeToSignatoryDesignation(entityType);
+  if (!role) return [];
+  return [
+    { value: role, label: role },
+    {
+      value: ENTITY_SIGNER_AUTHORIZED_LABEL,
+      label: ENTITY_SIGNER_AUTHORIZED_LABEL,
+    },
+  ];
+}
+
+export function pickEntitySignerFromMeta(
+  meta: Record<string, unknown> | null | undefined
+): string {
+  if (!meta) return "";
+  return pickText(meta.entity_signer, meta.entitySigner);
+}
+
+export function isValidEntitySignerForType(
+  entityType: string,
+  signer: string
+): boolean {
+  const trimmed = signer.trim();
+  if (!trimmed) return false;
+  return entitySignerOptionsForType(entityType).some(
+    (opt) => opt.value === trimmed
+  );
+}
+
+/** Print label under DSC: saved `entity_signer` when valid, else legacy mapping from entity type. */
+export function resolveOwnerSignatoryDesignationForPrint(opts: {
+  entityType: string;
+  entitySigner?: string | null;
+}): string {
+  const entityType = opts.entityType.trim();
+  const saved = opts.entitySigner?.trim() || "";
+  if (saved && isValidEntitySignerForType(entityType, saved)) {
+    return saved;
+  }
+  return entityTypeToSignatoryDesignation(entityType);
+}
+
 export type ApplicantRosterJson = { applicants: Record<string, unknown>[] };
 
 /** Canonical applicant row for public.applicants.applicant_details (includes address_line1–3). */
