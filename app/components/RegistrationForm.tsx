@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/app/utils/supabase";
 import { motion, AnimatePresence } from "framer-motion";
@@ -24,6 +24,11 @@ import {
   ownerUsesEntityPan,
   isOwnerDocumentsSectionComplete,
 } from "@/app/utils/ownerRegistrationShared";
+import {
+  entitySignerOptionsForType,
+  isValidEntitySignerForType,
+  ownerRequiresEntitySignerPicker,
+} from "@/app/utils/applicantRecordFields";
 import { isValidIndianPincode } from "@/app/utils/pincode";
 import { getPhoneFromMetadata } from "@/app/utils/consultantRegistrationShared";
 import LetterheadContentAreaOverlay from "@/app/components/LetterheadContentAreaOverlay";
@@ -264,6 +269,7 @@ I hereby declare that I have read, understood, and agree to comply with all the 
     // Basic Details
     entityName: "",
     entityType: "",
+    entitySigner: "",
     gstNo: "",
     
     // Personal Information
@@ -397,6 +403,7 @@ I hereby declare that I have read, understood, and agree to comply with all the 
       const updated = {
         ...prev,
         entityType: newType,
+        entitySigner: "",
         entityDocuments: clearedEntityDocuments,
         aadhaarCardFile: null,
         panCardFile: null,
@@ -438,18 +445,10 @@ I hereby declare that I have read, understood, and agree to comply with all the 
         delete next.city;
         delete next.pincode;
       }
+      delete next.entitySigner;
       return next;
     });
 
-    if (newType) {
-      window.setTimeout(() => {
-        const element = document.getElementById("section-documents");
-        if (element) {
-          setActiveSection("section-documents");
-          element.scrollIntoView({ behavior: "smooth", block: "start" });
-        }
-      }, 0);
-    }
   };
 
   const handleFileChange = (field: string, file: File | null) => {
@@ -907,7 +906,38 @@ I hereby declare that I have read, understood, and agree to comply with all the 
 
   const requiredFields = [...profileFields, ...credentialFields, ...loginFields];
 
-  const documentsSectionVisible = !!formData.entityType || isResumingIncomplete;
+  const isEntityTypeSectionComplete = useMemo(() => {
+    if (isResumingIncomplete) return true;
+    if (!formData.entityType) return false;
+    if (ownerRequiresEntitySignerPicker(formData.entityType)) {
+      return isValidEntitySignerForType(
+        formData.entityType,
+        formData.entitySigner
+      );
+    }
+    return true;
+  }, [formData.entityType, formData.entitySigner, isResumingIncomplete]);
+
+  const documentsSectionVisible =
+    isEntityTypeSectionComplete || isResumingIncomplete;
+
+  const entityTypeSectionJustCompletedRef = useRef(false);
+  useEffect(() => {
+    if (isResumingIncomplete) return;
+    if (isEntityTypeSectionComplete && !entityTypeSectionJustCompletedRef.current) {
+      entityTypeSectionJustCompletedRef.current = true;
+      window.requestAnimationFrame(() => {
+        const element = document.getElementById("section-documents");
+        if (element) {
+          setActiveSection("section-documents");
+          element.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    }
+    if (!isEntityTypeSectionComplete) {
+      entityTypeSectionJustCompletedRef.current = false;
+    }
+  }, [isEntityTypeSectionComplete, isResumingIncomplete]);
 
   const isDocumentsComplete = useMemo(
     () =>
@@ -928,7 +958,19 @@ I hereby declare that I have read, understood, and agree to comply with all the 
 
   const scrollToSection = (sectionId: string) => {
     if (sectionId !== "section-entity-type" && !documentsSectionVisible) {
-      setFormError("Select an entity type first.");
+      if (
+        formData.entityType &&
+        ownerRequiresEntitySignerPicker(formData.entityType) &&
+        !isValidEntitySignerForType(
+          formData.entityType,
+          formData.entitySigner
+        )
+      ) {
+        setFormError("Select an entity signer to continue.");
+      } else {
+        setFormError("Select an entity type first.");
+      }
+      scrollToSection("section-entity-type");
       return;
     }
     if (
@@ -992,6 +1034,14 @@ I hereby declare that I have read, understood, and agree to comply with all the 
     switch (field) {
       case "entityType":
         if (!value) error = "Select an entity type";
+        break;
+      case "entitySigner":
+        if (ownerRequiresEntitySignerPicker(data.entityType)) {
+          if (!value) error = "Select an entity signer";
+          else if (!isValidEntitySignerForType(data.entityType, String(value))) {
+            error = "Select a valid entity signer";
+          }
+        }
         break;
       case "entityName":
         if (data.entityType !== "Individual" && !value) error = "Entity name is required";
@@ -1605,7 +1655,18 @@ I hereby declare that I have read, understood, and agree to comply with all the 
 
   const handleSubmitForm = async () => {
     if (!documentsSectionVisible) {
-      setFormError("Select an entity type first.");
+      if (
+        formData.entityType &&
+        ownerRequiresEntitySignerPicker(formData.entityType) &&
+        !isValidEntitySignerForType(
+          formData.entityType,
+          formData.entitySigner
+        )
+      ) {
+        setFormError("Select an entity signer to continue.");
+      } else {
+        setFormError("Select an entity type first.");
+      }
       scrollToSection("section-entity-type");
       return;
     }
@@ -1619,6 +1680,9 @@ I hereby declare that I have read, understood, and agree to comply with all the 
     const getDynamicRequiredFields = (): string[] => {
       const baseFields = [
         "entityType",
+        ...(ownerRequiresEntitySignerPicker(formData.entityType)
+          ? ["entitySigner"]
+          : []),
         ...(formData.entityType !== "Individual" ? ["entityName"] : []),
         "firstName",
         "lastName",
@@ -2203,6 +2267,13 @@ I hereby declare that I have read, understood, and agree to comply with all the 
             break;
         }
 
+        if (
+          ownerRequiresEntitySignerPicker(formData.entityType) &&
+          formData.entitySigner.trim()
+        ) {
+          baseData.entity_signer = formData.entitySigner.trim();
+        }
+
         return baseData;
       };
 
@@ -2713,7 +2784,10 @@ I hereby declare that I have read, understood, and agree to comply with all the 
                 ? "Complete each section, then submit."
                 : documentsSectionVisible
                   ? "Upload all required documents to continue."
-                  : "Select an entity type to continue."}
+                  : formData.entityType &&
+                      ownerRequiresEntitySignerPicker(formData.entityType)
+                    ? "Select an entity signer to continue."
+                    : "Select an entity type to continue."}
             </p>
           </div>
 
@@ -2890,20 +2964,53 @@ I hereby declare that I have read, understood, and agree to comply with all the 
             <p className="text-sm text-gray-600 mb-4 ml-11">
               Select your entity type first — this determines which documents and registration fields you will need.
             </p>
-            <div className="max-w-md">
-              <label className="mb-1.5 block text-sm font-medium text-gray-800">
-                Entity Type <span className="text-red-600 font-bold">*</span>
-              </label>
-              <CustomSelect
-                value={formData.entityType}
-                onChange={handleEntityTypeChange}
-                options={ENTITY_TYPES.map((type) => ({ value: type, label: type }))}
-                placeholder="Select Entity Type"
-                className="w-full"
-                disabled={isResumingIncomplete}
-              />
-              {errors.entityType && (
-                <p className="text-xs text-red-600 mt-1">{errors.entityType}</p>
+            <div
+              className={
+                ownerRequiresEntitySignerPicker(formData.entityType)
+                  ? "grid max-w-2xl grid-cols-1 gap-4 md:grid-cols-2"
+                  : "max-w-md"
+              }
+            >
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-gray-800">
+                  Entity Type <span className="text-red-600 font-bold">*</span>
+                </label>
+                <CustomSelect
+                  value={formData.entityType}
+                  onChange={handleEntityTypeChange}
+                  options={ENTITY_TYPES.map((type) => ({ value: type, label: type }))}
+                  placeholder="Select Entity Type"
+                  className="w-full"
+                  disabled={isResumingIncomplete}
+                />
+                {errors.entityType && (
+                  <p className="text-xs text-red-600 mt-1">{errors.entityType}</p>
+                )}
+              </div>
+              {ownerRequiresEntitySignerPicker(formData.entityType) && (
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-gray-800">
+                    Entity Signer <span className="text-red-600 font-bold">*</span>
+                  </label>
+                  <CustomSelect
+                    value={formData.entitySigner}
+                    onChange={(val) => {
+                      if (isResumingIncomplete) return;
+                      setFormData((prev) => {
+                        const updated = { ...prev, entitySigner: val };
+                        validateField("entitySigner", val, updated);
+                        return updated;
+                      });
+                    }}
+                    options={entitySignerOptionsForType(formData.entityType)}
+                    placeholder="Select Entity Signer"
+                    className="w-full"
+                    disabled={isResumingIncomplete}
+                  />
+                  {errors.entitySigner && (
+                    <p className="text-xs text-red-600 mt-1">{errors.entitySigner}</p>
+                  )}
+                </div>
               )}
             </div>
           </div>

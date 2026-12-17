@@ -84,7 +84,11 @@ import {
   type ApplicationDocumentDraft,
 } from "@/app/utils/applicationDocumentDrafts";
 import { resolveApplicationUrlsKey } from "@/app/utils/applicationPdfUrlKeys";
-import { resolveOwnerEntityTypeForDesignation } from "@/app/utils/applicantRecordFields";
+import {
+  pickEntitySignerFromMeta,
+  resolveOwnerEntityTypeForDesignation,
+  resolveOwnerSignatoryDesignationForPrint,
+} from "@/app/utils/applicantRecordFields";
 import { templateTypeLicenseUrlKeys } from "@/app/utils/consultantTemplateTokens";
 import {
   parseLetterheadContentInset,
@@ -1303,6 +1307,19 @@ async function buildApplicationPreviewContext(
     console.log("[preview-owner-raw_user_meta_data]", ownerMetaSnapshot);
   }
 
+  const resolvedOwnerEntityType =
+    pickEntityTypeFromMeta(ownerMetaSnapshot) ||
+    clientCompanyDesignation ||
+    "";
+  const clientSignatoryDesignation = resolvedOwnerEntityType
+    ? resolveOwnerSignatoryDesignationForPrint({
+        entityType: resolvedOwnerEntityType,
+        entitySigner: pickEntitySignerFromMeta(
+          ownerMetaSnapshot as Record<string, unknown> | null
+        ),
+      })
+    : "";
+
   const fields = mapApplicationPreviewFields(
     {
       selectedApplication,
@@ -1324,6 +1341,7 @@ async function buildApplicationPreviewContext(
       clientCompanyName,
       clientName,
       clientCompanyDesignation,
+      clientSignatoryDesignation,
       clientAddressLine1,
       clientAddressLine2,
       clientAddressLine3,
@@ -1355,6 +1373,7 @@ async function buildApplicationPreviewContext(
     clientCompanyName,
     clientName,
     clientCompanyDesignation,
+    clientSignatoryDesignation,
     clientAddressLine1,
     clientAddressLine2,
     clientAddressLine3,

@@ -7,6 +7,7 @@ import {
   normalizeWard,
 } from "@/app/lib/projectDocumentAutofill/utils";
 import { primaryApplicantLabelFromRoster } from "@/app/utils/projectAccess";
+import { getProjectBaseTitle } from "@/app/utils/projectTitleProposal";
 
 /**
  * Fact-sheet / concession "Name of Consultants" tokens — pick by role, not the
@@ -3073,7 +3074,18 @@ export function resolveCatalogPlaceholderValue(
   }
   if (placeholder.source_table === "projects") {
     const path = placeholder.source_column || "";
-    if (path === "title") return stringifyCatalogValue(project?.title);
+    if (path === "title") {
+      const proposalNo =
+        stringifyCatalogValue(project?.project_info?.proposalNo) ||
+        stringifyCatalogValue(project?.project_info?.proposal_no);
+      const infoTitle = stringifyCatalogValue(project?.project_info?.title);
+      const base = getProjectBaseTitle(
+        stringifyCatalogValue(project?.title),
+        proposalNo,
+        infoTitle
+      );
+      return base;
+    }
     // Building Details → Height (prefer direct read; avoids blank when bag path is stale).
     if (
       placeholder.id === "height_of_building" ||

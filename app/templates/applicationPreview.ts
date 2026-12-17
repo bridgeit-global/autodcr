@@ -28,6 +28,8 @@ import {
   type CorrespondenceOfficesByAuthority,
 } from "@/app/utils/resolveBuildingProposalOffice";
 import { resolveFireBrigadeOffice } from "@/app/utils/resolveFireBrigadeOffice";
+import { applicationLetterTypographyRootCss } from "@/app/utils/applicationLetterTypography";
+import { getProjectBaseTitle } from "@/app/utils/projectTitleProposal";
 import {
   formatPt,
   insetToPageMarginsPt,
@@ -83,6 +85,8 @@ export type ApplicationPreviewSource = {
   clientCompanyName?: string | null;
   clientName?: string | null;
   clientCompanyDesignation?: string | null;
+  /** Resolved print label under owner DSC (from `entity_signer` or entity-type fallback). */
+  clientSignatoryDesignation?: string | null;
   clientAddressLine1?: string | null;
   clientAddressLine2?: string | null;
   clientAddressLine3?: string | null;
@@ -147,6 +151,8 @@ export type ApplicationPreviewSource = {
     architect_user_id?: string | null;
     project_info?: {
       proposalNo?: string;
+      proposal_no?: string;
+      title?: string;
       fullNameOfApplicant?: string;
       propertyAddress?: string;
       /** Project Details → Pincode (EEBP acceptance letter “Mumbai - …”). */
@@ -775,12 +781,15 @@ export function mapToPdfFieldValues(
   );
 
   const clientCompanyDesignation = source?.clientCompanyDesignation?.trim() || "";
+  const clientSignatoryFromSource = source?.clientSignatoryDesignation?.trim() || "";
   const letterheadImageUrl = resolveLetterheadUrlForVariant(source, {
     catalogDocument: source?.resolvedCatalogDocument,
   });
-  const displayClientCompanyDesignation = clientCompanyDesignation
-    ? entityTypeToSignatoryDesignation(clientCompanyDesignation)
-    : "";
+  const displayClientCompanyDesignation =
+    clientSignatoryFromSource ||
+    (clientCompanyDesignation
+      ? entityTypeToSignatoryDesignation(clientCompanyDesignation)
+      : "");
   // Individual: title sits under the name (not above like Proprietor / Director).
   const displayClientDesignationBelow =
     clientCompanyDesignation.trim().toLowerCase() === "individual" ? "Owner" : "";
@@ -935,15 +944,26 @@ export function mapToPdfFieldValues(
     "project_Ward.": wardForProjectToken || undefined,
     project_Planning_Authority: planningAuthority,
     project_Proposal_Number: proposalNumber || undefined,
-    project_Project_Title:
-      source?.projectData?.title?.trim() ||
-      fields.FirmName?.trim() ||
-      undefined,
+    project_Project_Title: (() => {
+      const proposalNo = pickText(
+        source?.projectData?.project_info?.proposalNo,
+        source?.projectData?.project_info?.proposal_no
+      );
+      const infoTitle = pickText(source?.projectData?.project_info?.title);
+      const base = getProjectBaseTitle(
+        pickText(source?.projectData?.title),
+        proposalNo,
+        infoTitle
+      );
+      return base || fields.FirmName?.trim() || undefined;
+    })(),
     project_Type_of_Development:
       source?.projectData?.save_plot_details?.majorUseOfPlot?.trim() || undefined,
 
     // Client signature block (common)
     project_Client_Company_Name: clientCompanyName,
+    project_Owner_For_Label: clientCompanyName ? "For " : "",
+    project_Owner_For_Comma: clientCompanyName ? "," : "",
     project_Owner_Approved_For: clientCompanyName
       ? `For ${clientCompanyName},`
       : "",
@@ -1060,6 +1080,7 @@ export function mapToPdfFieldValues(
 const PDF_FIELD_LABELS: Record<string, string> = {
   project_date_generation: "Letter date",
   project_Letter_Appointment_Role: "Consultant role",
+  project_Project_Title: "Project title",
   "project_CS/CTSNos.": "Survey numbers (e.g. C.T.S. No(s). …)",
   "project_Division/Village": "Division / village",
   project_Street: "Street / road",
@@ -1068,8 +1089,10 @@ const PDF_FIELD_LABELS: Record<string, string> = {
   project_Proposal_Number: "Proposal number",
   project_Acceptance_EEBP_Pincode: "Pincode (project info — EEBP acceptance)",
   project_Client_Company_Name: "Client company name",
+  project_Owner_For_Label: "Static 'For ' before owner firm — empty when no firm",
+  project_Owner_For_Comma: "Trailing comma after owner firm — empty when no firm",
   project_Owner_Approved_For:
-    "Owner approved-for line (For entity_name,) — empty when no firm",
+    "Owner approved-for line (For entity_name,) — legacy combined line",
   project_Client_Company_Designation: "Client designation",
   project_Client_Designation_Below:
     "Client designation under name (Individual → Owner; empty otherwise)",
@@ -1266,10 +1289,7 @@ export function labelForPdfFieldKey(key: string, templateType: TemplateType): st
 /** Keys that fill the letter “Sub:” line (see e.g. `html/General/consultants/architect/appointment.html`). */
 export const APPLICATION_LETTER_SUBJECT_FIELD_KEYS = [
   "project_Letter_Appointment_Role",
-  "project_CS/CTSNos.",
-  "project_Division/Village",
-  "project_Street",
-  "project_Ward.",
+  "project_Project_Title",
 ] as const;
 
 /** Keys that fill the letter “Re:” line. */
@@ -2755,6 +2775,7 @@ function injectPaginatedStyles(
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Carlito:wght@400;700&display=swap" rel="stylesheet">
 <style>
+${applicationLetterTypographyRootCss()}
   /*
    * Shared application-templates.css sets .page { padding-top: 90px }. That must
    * be zero BEFORE Paged.js measures the document. Scoping only under
@@ -2780,7 +2801,7 @@ function injectPaginatedStyles(
     @bottom-center {
       content: "Page " counter(page) " of " counter(pages);
       font-family: 'Carlito', 'Calibri', 'Helvetica', sans-serif;
-      font-size: 9pt;
+      font-size: var(--application-letter-note-font-size);
       color: rgb(100, 100, 100);
       vertical-align: bottom;
       /* Small inset: page # sits under the letterhead footer in the reserved strip. */
@@ -2796,7 +2817,7 @@ function injectPaginatedStyles(
     @bottom-center {
       content: "Page " counter(page) " of " counter(pages);
       font-family: 'Carlito', 'Calibri', 'Helvetica', sans-serif;
-      font-size: 9pt;
+      font-size: var(--application-letter-note-font-size);
       color: rgb(100, 100, 100);
       vertical-align: bottom;
       padding-bottom: ${bottomCenterPadding};
@@ -3175,24 +3196,24 @@ function injectPaginatedStyles(
   .pagedjs_page_content,
   .pagedjs_page_content .page,
   .pagedjs_page_content main.page {
-    font-size: 10pt !important;
+    font-size: var(--application-letter-body-font-size) !important;
     line-height: 1.5 !important;
   }
   .pagedjs_page_content .annexure {
     margin: 0 !important;
     line-height: 1.5 !important;
-    font-size: 10pt !important;
+    font-size: var(--application-letter-body-font-size) !important;
     text-align: center !important;
   }
   .pagedjs_page_content .form-title {
     margin: 0 0 1px !important;
-    font-size: 11pt !important;
+    font-size: var(--application-letter-title-font-size) !important;
     line-height: 1.5 !important;
     text-align: center !important;
   }
   .pagedjs_page_content .form-subtitle {
     margin: 0 0 2px !important;
-    font-size: 10pt !important;
+    font-size: var(--application-letter-body-font-size) !important;
     line-height: 1.5 !important;
     text-align: center !important;
   }
@@ -3222,7 +3243,7 @@ function injectPaginatedStyles(
     padding: 0.15em 0 !important;
     line-height: 1.5 !important;
     vertical-align: top !important;
-    font-size: 10pt !important;
+    font-size: var(--application-letter-body-font-size) !important;
   }
   .pagedjs_page_content .meta-table .lbl,
   .pagedjs_page_content .field-label {
@@ -3232,7 +3253,7 @@ function injectPaginatedStyles(
     text-align: right !important;
     font-weight: normal !important;
     padding-right: 6px !important;
-    font-size: 10pt !important;
+    font-size: var(--application-letter-body-font-size) !important;
     line-height: 1.5 !important;
   }
   .pagedjs_page_content .meta-colon,
@@ -3248,7 +3269,7 @@ function injectPaginatedStyles(
     text-align: left !important;
     word-break: break-word !important;
     overflow-wrap: anywhere !important;
-    font-size: 10pt !important;
+    font-size: var(--application-letter-body-font-size) !important;
     line-height: 1.5 !important;
   }
   .pagedjs_page_content .meta-table .value-bold,
@@ -3293,7 +3314,7 @@ function injectPaginatedStyles(
     padding: 0.25em 0 1em !important;
     line-height: 1.5 !important;
     vertical-align: top !important;
-    font-size: 10pt !important;
+    font-size: var(--application-letter-body-font-size) !important;
   }
   .pagedjs_page_content .sr-label {
     display: table-cell !important;
@@ -3304,7 +3325,7 @@ function injectPaginatedStyles(
     text-align: left !important;
     font-weight: normal !important;
     padding-right: 0 !important;
-    font-size: 10pt !important;
+    font-size: var(--application-letter-body-font-size) !important;
     line-height: 1.5 !important;
     box-sizing: border-box !important;
   }
@@ -3313,7 +3334,7 @@ function injectPaginatedStyles(
     text-align: left !important;
     word-break: break-word !important;
     overflow-wrap: anywhere !important;
-    font-size: 10pt !important;
+    font-size: var(--application-letter-body-font-size) !important;
     line-height: 1.5 !important;
   }
   .pagedjs_page_content .sr-value .value-bold {
@@ -3379,6 +3400,17 @@ function injectPaginatedStyles(
   .pagedjs_page_content p {
     orphans: 1;
     widows: 1;
+  }
+  /* Uniform font size — beats per-template inline <style> (10pt/9pt) in Storage HTML. */
+  .pagedjs_page_content,
+  .pagedjs_page_content * {
+    font-size: var(--application-letter-body-font-size) !important;
+  }
+  #preview-dummy-owner-sign,
+  #preview-dummy-owner-sign *,
+  #preview-dummy-consultant-sign,
+  #preview-dummy-consultant-sign * {
+    font-size: clamp(28px, 4.2vw, 36px) !important;
   }
   /*
    * Opt-in densify (main.page.letter-dense): Supervision memos + Architect PAC
@@ -3500,12 +3532,12 @@ function injectPaginatedStyles(
   .pagedjs_page_content .page,
   .pagedjs_page_content main.page,
   .pagedjs_page_content main.page.form-grid {
-    font-size: 10pt !important;
+    font-size: var(--application-letter-body-font-size) !important;
     line-height: 1.15 !important;
   }
   .pagedjs_page_content .form-grid .form-title {
     margin: 0 0 8px !important;
-    font-size: 11pt !important;
+    font-size: var(--application-letter-title-font-size) !important;
     line-height: 1.25 !important;
   }
   .pagedjs_page_content .form-grid .grid {
@@ -3521,7 +3553,7 @@ function injectPaginatedStyles(
   .pagedjs_page_content .form-grid .grid th,
   .pagedjs_page_content .form-grid .grid td {
     padding: 5px 6px !important;
-    font-size: 10pt !important;
+    font-size: var(--application-letter-body-font-size) !important;
     line-height: 1.15 !important;
   }
   .pagedjs_page_content .form-grid .grid .part {
@@ -3537,7 +3569,7 @@ function injectPaginatedStyles(
     width: 20% !important;
   }
   .pagedjs_page_content .form-grid .note {
-    font-size: 9pt !important;
+    font-size: var(--application-letter-note-font-size) !important;
     line-height: 1.15 !important;
   }
   .pagedjs_page_content .form-grid .closing,
@@ -3546,7 +3578,7 @@ function injectPaginatedStyles(
   }
   .pagedjs_page_content .form-grid .closing > p,
   .pagedjs_page_content .form-grid .sig > p {
-    font-size: 10pt !important;
+    font-size: var(--application-letter-body-font-size) !important;
     line-height: 1.35 !important;
   }
   `
@@ -3725,7 +3757,7 @@ function injectPlumberPreviewPages(
     width: auto;
     text-align: center;
     font-family: 'Carlito', 'Calibri', 'Helvetica', sans-serif;
-    font-size: 9pt;
+    font-size: var(--application-letter-note-font-size);
     color: rgb(100, 100, 100);
     pointer-events: none;
     z-index: 2;

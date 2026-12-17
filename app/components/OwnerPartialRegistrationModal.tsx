@@ -11,6 +11,11 @@ import {
   type AutofillFiles,
   type AutofillPatch,
 } from "@/app/lib/documentValidation/registrationAutofill";
+import {
+  entitySignerOptionsForType,
+  isValidEntitySignerForType,
+  ownerRequiresEntitySignerPicker,
+} from "@/app/utils/applicantRecordFields";
 import { isValidIndianPincode } from "@/app/utils/pincode";
 import {
   isIndividualType,
@@ -47,6 +52,7 @@ type FormState = Record<string, string>;
 
 const emptyForm = (): FormState => ({
   entityType: "",
+  entitySigner: "",
   entityName: "",
   firstName: "",
   middleName: "",
@@ -238,12 +244,16 @@ export default function OwnerPartialRegistrationModal({
         setSignatorySignatureFile(null);
         setSkippedIdentityDocs(false);
       }
-      return { ...prev, [field]: normalized };
+      const next = { ...prev, [field]: normalized };
+      if (field === "entityType" && prev.entityType !== normalized) {
+        next.entitySigner = "";
+      }
+      return next;
     });
     setErrors((prev) => {
-      if (!prev[field]) return prev;
       const next = { ...prev };
-      delete next[field];
+      if (prev[field]) delete next[field];
+      if (field === "entityType") delete next.entitySigner;
       return next;
     });
   };
@@ -255,6 +265,18 @@ export default function OwnerPartialRegistrationModal({
     };
 
     require("entityType", "Entity type");
+    if (ownerRequiresEntitySignerPicker(formData.entityType)) {
+      if (!String(formData.entitySigner || "").trim()) {
+        next.entitySigner = "Entity signer is required";
+      } else if (
+        !isValidEntitySignerForType(
+          formData.entityType,
+          String(formData.entitySigner)
+        )
+      ) {
+        next.entitySigner = "Select a valid entity signer";
+      }
+    }
     if (!isIndividualType(formData.entityType)) {
       require("entityName", "Entity name");
     }
@@ -637,22 +659,47 @@ export default function OwnerPartialRegistrationModal({
               Choose entity type, then upload documents to auto-fill details
             </p>
 
-            <div className="mb-4 max-w-md">
-              <label className="block font-medium text-black mb-1">
-                Entity Type <span className="text-red-600 font-bold">*</span>
-              </label>
-              <CustomSelect
-                value={formData.entityType}
-                onChange={(val) => setField("entityType", val)}
-                options={OWNER_ENTITY_TYPE_OPTIONS.map((t) => ({
-                  value: t,
-                  label: t,
-                }))}
-                placeholder="Select Entity Type"
-                className="w-full"
-              />
-              {errors.entityType && (
-                <p className="text-xs text-red-600 mt-1">{errors.entityType}</p>
+            <div
+              className={`mb-4 ${
+                ownerRequiresEntitySignerPicker(formData.entityType)
+                  ? "grid max-w-2xl grid-cols-1 gap-4 md:grid-cols-2"
+                  : "max-w-md"
+              }`}
+            >
+              <div>
+                <label className="block font-medium text-black mb-1">
+                  Entity Type <span className="text-red-600 font-bold">*</span>
+                </label>
+                <CustomSelect
+                  value={formData.entityType}
+                  onChange={(val) => setField("entityType", val)}
+                  options={OWNER_ENTITY_TYPE_OPTIONS.map((t) => ({
+                    value: t,
+                    label: t,
+                  }))}
+                  placeholder="Select Entity Type"
+                  className="w-full"
+                />
+                {errors.entityType && (
+                  <p className="text-xs text-red-600 mt-1">{errors.entityType}</p>
+                )}
+              </div>
+              {ownerRequiresEntitySignerPicker(formData.entityType) && (
+                <div>
+                  <label className="block font-medium text-black mb-1">
+                    Entity Signer <span className="text-red-600 font-bold">*</span>
+                  </label>
+                  <CustomSelect
+                    value={formData.entitySigner}
+                    onChange={(val) => setField("entitySigner", val)}
+                    options={entitySignerOptionsForType(formData.entityType)}
+                    placeholder="Select Entity Signer"
+                    className="w-full"
+                  />
+                  {errors.entitySigner && (
+                    <p className="text-xs text-red-600 mt-1">{errors.entitySigner}</p>
+                  )}
+                </div>
               )}
             </div>
 
