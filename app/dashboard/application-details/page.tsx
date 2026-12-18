@@ -76,7 +76,6 @@ import {
   plannedDocumentDraftPdfPublicUrl,
   plannedSavedApplicationPdfPublicUrl,
   readApplicationUrlFromUrls,
-  resolveSavedPdfUrlForQr,
 } from "@/app/utils/projectSavedApplicationPdfUrl";
 import {
   fetchApplicationDocumentDrafts,
@@ -1670,7 +1669,7 @@ type PreviewHtmlCacheEntry = {
 };
 
 /** Bump when appointment/acceptance page layout CSS changes (invalidates in-session HTML cache). */
-const PREVIEW_HTML_LAYOUT_REV = "cc-page1-v15";
+const PREVIEW_HTML_LAYOUT_REV = "plinth-arch-sign-v52";
 
 function previewHtmlCacheKey(
   catalogDocumentId: string | null | undefined,
@@ -1691,11 +1690,15 @@ async function qrUrlForPlannedSave(
   urlsKey: string,
   urlsRaw: unknown,
   savedAt?: string
-): Promise<string> {
+): Promise<string | undefined> {
   if (savedAt) {
     return plannedSavedApplicationPdfPublicUrl(projectId, urlsKey, savedAt);
   }
-  return resolveSavedPdfUrlForQr(projectId, urlsKey, urlsRaw);
+  const stored = readApplicationUrlFromUrls(urlsRaw, urlsKey);
+  if (stored) return stored;
+  // Do not guess the legacy `{projectId}/saved-applications/{key}.pdf` URL — new saves
+  // use catalog paths or `{category}+{timestamp}.pdf`; a wrong QR 404s when scanned.
+  return undefined;
 }
 
 /** HTML for save/sign PDFs with QR (stored or predicted public URL). */
@@ -1716,7 +1719,7 @@ async function buildApplicationSavePdfHtml(
   let html = await generateApplicationPreviewHtml(built.fields, built.templateType, {
     ...built.previewSource,
     applicationUrlsKey,
-    savedPdfUrlForQr,
+    ...(savedPdfUrlForQr ? { savedPdfUrlForQr } : {}),
   });
   if (signatures?.owner) {
     html = injectMockOwnerSignatureIntoPreviewHtml(
@@ -1936,6 +1939,7 @@ async function buildDualLetterPdfBlobs(
         templateType,
         source: {
           ...appointmentBuilt.previewSource,
+          applicationUrlsKey: templateType,
           ...(appointmentQr ? { savedPdfUrlForQr: appointmentQr } : {}),
         },
       },
@@ -1944,6 +1948,7 @@ async function buildDualLetterPdfBlobs(
         templateType,
         source: {
           ...acceptanceBuilt.previewSource,
+          applicationUrlsKey: acceptanceKey,
           ...(acceptanceQr ? { savedPdfUrlForQr: acceptanceQr } : {}),
         },
       },

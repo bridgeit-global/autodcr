@@ -45,7 +45,13 @@ function applyAddressFields(
   // Applications: city/pincode only from applicants table — never from auth metadata.
   const city = cityPincodeFromApplicant?.city ?? "";
   const pincode = cityPincodeFromApplicant?.pincode ?? "";
-  const formatted = formatAddressLinesForLetterDisplay(raw1, raw2, raw3, city, pincode);
+  const formatted = formatAddressLinesForLetterDisplay(
+    raw1,
+    raw2,
+    raw3,
+    city,
+    pincode
+  );
   if (formatted.line1) out[keys.addr1] = formatted.line1;
   if (formatted.line2) out[keys.addr2] = formatted.line2;
   if (formatted.line3) out[keys.addr3] = formatted.line3;

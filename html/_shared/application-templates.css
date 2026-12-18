@@ -59,15 +59,15 @@
     padding-top: 0;
   }
 
-  /* Acceptance letters use WordSection1; bottom air comes from .acceptance-closing. */
+  /* Acceptance letters use WordSection1; footer clearance is @page margin (injectPaginatedStyles). */
   .WordSection1.page {
     padding-bottom: 0;
     box-sizing: border-box;
   }
 
   .acceptance-closing {
-    padding-bottom: 40pt;
-    page-break-inside: avoid;
+    padding-bottom: 0;
+    page-break-inside: auto;
   }
   
   .page,
@@ -138,7 +138,7 @@
   
   .letter-header .address-qr-date-row td {
     padding-top: 8px;
-    padding-bottom: 4px;
+    padding-bottom: 0;
   }
   
   .letter-header .address-qr-date-row .to-block {
@@ -153,7 +153,7 @@
     white-space: nowrap;
     padding-left: 8px;
     padding-right: 8px;
-    padding-bottom: 4px;
+    padding-bottom: 0;
     /* Keep QR aligned with To/Date — letterhead clearance comes from page margins. */
     margin-top: 0;
     vertical-align: top;
@@ -208,7 +208,7 @@
     max-width: var(--letter-lead-col);
     vertical-align: top;
     padding-right: 0;
-    padding-bottom: 16px;
+    padding-bottom: 0;
     white-space: nowrap;
     text-align: left;
     box-sizing: border-box;
@@ -233,6 +233,39 @@
   
   .to-content p:empty {
     display: none;
+  }
+
+  /* Applicant address: one <p>, DB lines 1/2/3 separated by <br> (pipeline or template). */
+  p.address-justify-block {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    white-space: normal;
+    overflow-wrap: break-word;
+    word-break: normal;
+    text-align: justify;
+    text-justify: inter-word;
+    text-align-last: left;
+    hyphens: none;
+  }
+  p.address-justify-block br {
+    display: block;
+    margin: 0;
+    padding: 0;
+    line-height: inherit;
+  }
+  p.address-justify-block .value-bold {
+    display: inline;
+    font-weight: bold;
+  }
+  .acceptance-cc-box p.address-justify-block,
+  .to-content p.address-justify-block {
+    text-align: justify !important;
+    text-justify: inter-word !important;
+    text-align-last: left !important;
   }
   
   .subject-box {
@@ -282,13 +315,13 @@
     line-height: 1.5;
   }
 
-  /* Block paragraphs: 1.5 line spacing + 1em space after (matches Architect PDF). */
+  /* Block paragraphs: 1.5 line-height + 4px after (same as injectPaginatedStyles / appointment). */
   .page > p,
   .WordSection1 > p,
   p.opening,
   p.closing-line,
   .eeb-tab-line {
-    margin: 0 0 0.5em;
+    margin: 0 0 4px;
     line-height: 1.5;
   }
   
@@ -379,7 +412,7 @@
     margin-top: 0;
     margin-left: 0;
     width: 100%;
-    page-break-inside: avoid;
+    page-break-inside: auto;
   }
   
   .meta-line {
@@ -488,7 +521,10 @@
   }
 
   .meta-table td:last-child {
-    text-align: left;
+    text-align: justify;
+    text-justify: inter-word;
+    text-align-last: left;
+    hyphens: none;
     overflow-wrap: break-word;
   }
   
@@ -515,12 +551,12 @@
 
   .subject-reference-table td {
     vertical-align: top;
-    padding: 0.25em 0 1em;
+    padding: 0.25em 0 0;
     line-height: 1.5;
   }
 
   .subject-reference-table tr:last-child td {
-    padding-bottom: 0.5em;
+    padding-bottom: 0;
   }
 
   .label-value-table td {
@@ -542,7 +578,10 @@
   
   .subject-reference-table .sr-value {
     font-weight: normal;
-    text-align: left;
+    text-align: justify;
+    text-justify: inter-word;
+    text-align-last: left;
+    hyphens: none;
     overflow-wrap: break-word;
   }
   
@@ -677,6 +716,19 @@
     margin-top: 8px;
   }
   
+  /* Letter-dense annexures (PAC, supervision): allow signer lines to use page 1 tail. */
+  .letter-dense p,
+  .letter-dense table,
+  .letter-dense tr,
+  .letter-dense td,
+  .letter-dense .closing,
+  .letter-dense .sig,
+  .letter-dense .architect-block,
+  .letter-dense .consultant-block {
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
   p,
   table,
   tr,

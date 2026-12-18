@@ -79,13 +79,22 @@ function dscSlot(role = "consultant") {
   return `<div class="${cls}" aria-hidden="true"></div>`;
 }
 
-function architectSignerBlock({ includeDate = true } = {}) {
+function architectSignerBlock({ includeDate = true, includeAddress = false } = {}) {
+  const addr = includeAddress
+    ? `<p class="meta-line"><span class="meta-label">Address:</span> ${vb("{{ARCHITECT_ADDRESS_LINE_1}}")}</p>
+<p class="meta-line">${vb("{{ARCHITECT_ADDRESS_LINE_2}}")}</p>
+<p class="meta-line">${vb("{{ARCHITECT_ADDRESS_LINE_3}}")}</p>`
+    : "";
+  const dateLine = includeDate
+    ? `<p class="meta-line">Date: ${vb("{{LETTER_DATE}}")}</p>`
+    : "";
   return `<div class="architect-block">
 <p class="signer-role">${vb("{{ARCHITECT_OR_LS_ROLE}}")}</p>
 <p class="meta-line"><span class="meta-label">Name:</span> ${vb("{{ARCHITECT_LS_NAME}}")}</p>
 <p class="meta-line"><span class="meta-label">{{ARCHITECT_OR_LS_REG_LABEL}}:</span> ${vb("{{ARCHITECT_LS_REG_NO}}")}</p>
 <p class="meta-line"><span class="meta-label">Valid upto:</span> ${vb("{{ARCHITECT_LS_VALIDITY}}")}</p>
-${includeDate ? `<p>Date: ${vb("{{LETTER_DATE}}")}</p>` : ""}
+${addr}
+${dateLine}
 </div>`;
 }
 
@@ -99,10 +108,10 @@ function ownerSignerBlock({ includeDate = true } = {}) {
 ${includeDate ? `<p>Date: ${vb("{{LETTER_DATE}}")}</p>` : ""}`;
 }
 
-function architectClosingSig({ includeDate = true } = {}) {
+function architectClosingSig({ includeDate = true, includeAddress = false } = {}) {
   return `<p>For ${vb("{{CONSULTANT_FIRM}}")},</p>
 ${dscSlot("consultant")}
-${architectSignerBlock({ includeDate })}`;
+${architectSignerBlock({ includeDate, includeAddress })}`;
 }
 
 function closing(sigInner, { cc = "", yours = "Yours Faithfully,", thanking = true } = {}) {
@@ -173,9 +182,9 @@ ${closing(sigInner)}
 `;
 }
 
-function dccBody(sigInner) {
+function dccBody(sigInner, annexureNo = "16") {
   return `
-<div class="annexure">ANNEXURE 14</div>
+<div class="annexure">ANNEXURE ${annexureNo}</div>
 <div class="form-subtitle">(Regulations No.11(6)&amp; (7))</div>
 <div class="form-title">Form for Development completion certificate</div>
 ${bpToBlock()}
@@ -201,12 +210,12 @@ const files = {
   // Architect-pack copies (same body; Architect/L.S. closes)
   "__arch__/plinth-completion.html": wrap(
     "Intimation of Completion of Work upto Plinth Level",
-    plinthBody(architectClosingSig({ includeDate: false }))
+    plinthBody(architectClosingSig({ includeDate: true, includeAddress: true }))
   ),
 
   "__arch__/development-completion-certificate.html": wrap(
     "Development completion certificate",
-    dccBody(architectClosingSig())
+    dccBody(architectClosingSig({ includeAddress: true }), "16")
   ),
 
 

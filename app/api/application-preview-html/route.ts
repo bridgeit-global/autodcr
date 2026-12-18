@@ -11,6 +11,11 @@ import {
   isLegacySubAppointmentHtml,
   mergeBuildingProposalOfficerZoneParagraphs,
 } from "@/app/utils/cleanAppointmentLetterTypes";
+import {
+  finalizeHtmlAddressLines,
+  prepareTemplateHtmlForAddressLines,
+  reapplyApplicantAddressLayoutOnFieldMap,
+} from "@/app/utils/addressLinePreviewLayout";
 import { enrichConsultantAppointmentFields } from "@/app/utils/enrichConsultantAppointmentFields";
 import {
   applyRepeatableTokenGridRowCountsFromPreviewFields,
@@ -405,7 +410,9 @@ function replaceTemplateTokens(
 ): string {
   const plotBelongs = plotBelongsToFromPreviewFields(fields);
   let out = stampLetterTokenAnchorsInHtml(
-    normalizePlotTypeLabelsInTemplateHtml(html, plotBelongs)
+    prepareTemplateHtmlForAddressLines(
+      normalizePlotTypeLabelsInTemplateHtml(html, plotBelongs)
+    )
   );
   // Replace longer tokens first so `$foo` doesn't partially replace `$foo_bar`.
   const entries = Object.entries(fields)
@@ -986,10 +993,13 @@ export async function POST(request: NextRequest) {
       if (isTokenGridInternalDraftKey(key)) continue;
       fieldsForReplace[key] = value;
     }
+    reapplyApplicantAddressLayoutOnFieldMap(fieldsForReplace);
 
-    let finalHtml = removeEmptyAddressParagraphs(
-      mergeBuildingProposalOfficerZoneParagraphs(
-        replaceTemplateTokens(mergedHtml, fieldsForReplace)
+    let finalHtml = finalizeHtmlAddressLines(
+      removeEmptyAddressParagraphs(
+        mergeBuildingProposalOfficerZoneParagraphs(
+          replaceTemplateTokens(mergedHtml, fieldsForReplace)
+        )
       )
     );
 
