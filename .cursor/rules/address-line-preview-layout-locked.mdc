@@ -1,0 +1,47 @@
+---
+description: FROZEN — applicant/consultant address line 1–3 preview layout (balance, wrap, tokens). Do not change without explicit user request.
+globs: app/utils/addressLinePreviewLayout.ts,app/utils/balanceTextAcrossLines.ts,app/utils/addressJustifyBlockBalance.ts,app/utils/addressDisplayTemplateHtml.ts,app/api/application-preview-html/route.ts,app/templates/applicationPreview.ts,app/utils/enrichConsultantAppointmentFields.ts,scripts/test-address-flow.mjs
+alwaysApply: false
+---
+
+# Address line 1–2–3 preview layout (LOCKED)
+
+**Status: frozen (`address-block-v30`).** Do not refactor, “simplify,” re-balance in HTML, merge token sources, or add second balance passes unless the user explicitly asks to change this behavior.
+
+## Pipeline (single pass)
+
+1. **`mapToPdfFieldValues`** — `formatAddressLinesForLetterDisplay` only (comma/period on letter lines). **No** `balanceApplicantAddressTripletForPreview` here.
+2. **Catalog + overrides** — may overwrite address tokens.
+3. **`injectOwnerAddressSeedsFromPreviewSource`** — seed `__seed_owner_address_line*` from `ApplicationPreviewSource.clientAddressLine1/2/3` (raw applicant row).
+4. **`reapplyApplicantAddressLayoutOnFieldMap`** (client + server, **once**):
+   - **Client:** pick **one** bundle only (never mix line1 from key A and line2 from key B). Bundles in order: owner seeds → `project_addressline*_Client` → `{{CLIENT_ADDRESS_LINE*}}` → `{{OWNER_ADDRESS_LINE_*}}`. Choose bundle with **highest word count** (`tripletWordCount`).
+   - **Consultant:** longest value per slot among spec keys (no fragment union).
+   - `formatAddressLinesForLetterDisplay` → `balanceApplicantAddressTripletForPreview` → write all client/consultant aliases.
+   - Clear seed keys after apply.
+5. **HTML:** `prepareTemplateHtmlForAddressLines` (wrap triplets → `p.address-justify-block` + `<br>`) → token replace → **`finalizeHtmlAddressLines` is a no-op** (no post-HTML rebalance).
+
+## Balancer (`balanceTextAcrossLines.ts`)
+
+- DP minimizes line-length variance + **break penalties** (keep `S.V.P.` + `Road`, `Telephone` + `Exchange`, prefer breaks after commas).
+- Preserve word order; **never drop words** (orphan-word repair + word-count sanity fallback).
+- **No** merging duplicate strings from multiple map keys into one balance input.
+
+## HTML wrap (`addressDisplayTemplateHtml.ts`)
+
+- Class: `p.address-justify-block` only; inner `line1<br>line2<br>line3`.
+- **Exclude:** `BuildingProposal`, `BP_ADDRESS`, `FIRE_ADDRESS`, `bp-recipient-line`.
+- `alreadyWrapped`: skip only when match is **inside** an existing justify block (not document-wide freeze).
+
+## CSS
+
+- `injectPaginatedStyles` / `application-templates.css`: `text-align: justify`, `text-align-last: left` on `p.address-justify-block` only.
+
+## Out of scope (unchanged)
+
+- BP / Fire brigade office address triplets — three separate lines, no balance, no justify wrapper.
+
+## Before any edit to these files
+
+1. Run `node --import tsx scripts/test-address-flow.mjs` — must stay green.
+2. Bump `PREVIEW_HTML_LAYOUT_REV` in `application-details/page.tsx` only if preview HTML contract changes.
+3. Do not reintroduce: `gatherMergedTriplet` fragment union, HTML `rebalanceAddressJustifyBlocksInHtml` in `finalizeHtmlAddressLines`, or balance inside `mapToPdfFieldValues`.

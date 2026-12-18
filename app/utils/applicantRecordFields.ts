@@ -337,7 +337,18 @@ export function resolveAddressLinesWithCityPincode(
   if (!cityPincode) {
     return { line1: l1, line2: l2, line3: l3 };
   }
+  const pin = typeof pincode === "string" ? pincode.trim() : "";
+  const line3AlreadyHasCityPincode = (line: string): boolean => {
+    if (!line) return false;
+    const lower = line.toLowerCase();
+    if (lower.includes(cityPincode.toLowerCase())) return true;
+    if (pin && line.includes(pin)) return true;
+    return false;
+  };
   if (l3) {
+    if (line3AlreadyHasCityPincode(l3)) {
+      return { line1: l1, line2: l2, line3: l3 };
+    }
     return { line1: l1, line2: l2, line3: `${l3}, ${cityPincode}` };
   }
   // No address_line3 — keep city-pincode on its own line (line3 slot).

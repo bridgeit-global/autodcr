@@ -430,14 +430,15 @@ export function readApplicationUrlFromUrls(
   return typeof v === "string" && v.trim() ? v.trim() : undefined;
 }
 
-/** Use stored URL when present; otherwise the legacy stable URL (QR on files already saved). */
+/**
+ * Stored public URL for QR embedding. Does not invent a URL — new saves use catalog
+ * object keys or `{category}+{timestamp}.pdf`; the old flat `saved-applications/{key}.pdf`
+ * path is only valid when already present in `application_urls`.
+ */
 export function resolveSavedPdfUrlForQr(
-  projectId: string,
+  _projectId: string,
   applicationUrlsKey: string,
   urlsRaw: unknown
-): string {
-  return (
-    readApplicationUrlFromUrls(urlsRaw, applicationUrlsKey) ??
-    projectSavedApplicationPdfPublicUrl(projectId, applicationUrlsKey)
-  );
+): string | undefined {
+  return readApplicationUrlFromUrls(urlsRaw, applicationUrlsKey);
 }

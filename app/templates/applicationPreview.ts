@@ -10,6 +10,13 @@ import {
   pickCityPincodeFromRecord,
   stripTrailingAddressPunctuation,
 } from "@/app/utils/applicantRecordFields";
+import {
+  architectAddressMustacheAliases,
+  clientAddressMustacheAliases,
+  consultantAddressMustacheAliases,
+  injectOwnerAddressSeedsFromPreviewSource,
+  reapplyApplicantAddressLayoutOnFieldMap,
+} from "@/app/utils/addressLinePreviewLayout";
 import { buildBuildingProposalToHeaderLines } from "@/app/utils/cleanAppointmentLetterTypes";
 import {
   formatPlaceNameForPrint,
@@ -28,7 +35,10 @@ import {
   type CorrespondenceOfficesByAuthority,
 } from "@/app/utils/resolveBuildingProposalOffice";
 import { resolveFireBrigadeOffice } from "@/app/utils/resolveFireBrigadeOffice";
-import { applicationLetterTypographyRootCss } from "@/app/utils/applicationLetterTypography";
+import {
+  APPLICATION_LETTER_LINE_HEIGHT_CSS,
+  applicationLetterTypographyRootCss,
+} from "@/app/utils/applicationLetterTypography";
 import { getProjectBaseTitle } from "@/app/utils/projectTitleProposal";
 import {
   formatPt,
@@ -1074,6 +1084,21 @@ export function mapToPdfFieldValues(
     project_Address_line3_Fire_Safety: consultantAddressLine3,
     "project_RegNo_Fire_Safety.": consultantRegNo,
 
+    ...clientAddressMustacheAliases(
+      clientAddressLine1,
+      clientAddressLine2,
+      clientAddressLine3
+    ),
+    ...architectAddressMustacheAliases(
+      architectAddressLine1,
+      architectAddressLine2,
+      architectAddressLine3
+    ),
+    ...consultantAddressMustacheAliases(
+      consultantAddressLine1,
+      consultantAddressLine2,
+      consultantAddressLine3
+    ),
   };
 }
 
@@ -1593,11 +1618,13 @@ async function composePdfFromRasterCanvas(
   pdf.setFontSize(9);
   pdf.setTextColor(80, 80, 80);
   const footerX = pageWidthPt / 2;
-  for (let i = 1; i <= totalPages; i++) {
-    pdf.setPage(i);
-    pdf.text(`Page ${i} of ${totalPages}`, footerX, footerY, {
-      align: "center",
-    });
+  if (totalPages > 1) {
+    for (let i = 1; i <= totalPages; i++) {
+      pdf.setPage(i);
+      pdf.text(`Page ${i} of ${totalPages}`, footerX, footerY, {
+        align: "center",
+      });
+    }
   }
 
   return pdf.output("blob");
@@ -1723,6 +1750,21 @@ const SAVED_PDF_QR_LOCK_FN = `function __lockAppSavedPdfQr(){
     el.style.setProperty("background-size","contain","important");
     el.style.setProperty("background-repeat","no-repeat","important");
     el.style.setProperty("background-position","center","important");
+  });
+}`;
+
+/** Hide “Page 1 of 1”; show “Page X of Y” only when Y > 1 (all paged application previews). */
+const CONDITIONAL_APPLICATION_PAGE_NUMBERS_FN = `function __applyConditionalApplicationPageNumbers(){
+  var pages = document.querySelectorAll(".pagedjs_page");
+  var total = pages.length;
+  document.documentElement.setAttribute("data-app-page-total", String(total));
+  var hide = total <= 1;
+  document.querySelectorAll(".pagedjs_margin-bottom-center").forEach(function (box) {
+    if (hide) {
+      box.style.setProperty("display", "none", "important");
+    } else {
+      box.style.removeProperty("display");
+    }
   });
 }`;
 
@@ -2020,6 +2062,9 @@ function buildPagedPreviewStartScript(
           });
         }
       });
+      if (typeof __applyConditionalApplicationPageNumbers === "function") {
+        __applyConditionalApplicationPageNumbers();
+      }
       injectLetterheadFooterFixCss();
       window.addEventListener("beforeprint", stripPreviewChromeForPrint);
       if (typeof __lockAppSavedPdfQr === "function") __lockAppSavedPdfQr();
@@ -2042,6 +2087,7 @@ function buildPagedPreviewStartScript(
 
 const SAVED_PDF_QR_LOCK_SCRIPT_PAGED = `<script>
 ${SAVED_PDF_QR_LOCK_FN}
+${CONDITIONAL_APPLICATION_PAGE_NUMBERS_FN}
 (function(){
   var prev = window.PagedConfig || {};
   var pa = prev.after;
@@ -2050,6 +2096,7 @@ ${SAVED_PDF_QR_LOCK_FN}
     after: async function(done){
       __lockAppSavedPdfQr();
       if (typeof pa === "function") await pa(done);
+      __applyConditionalApplicationPageNumbers();
       __lockAppSavedPdfQr();
     }
   });
@@ -2324,10 +2371,15 @@ function injectPaginatedStyles(
   const isAcceptanceLetter =
     metaHtml.includes("eeb-tab-line") || metaHtml.includes("acceptance-letter-body");
   const hasLetterHeader = metaHtml.includes("letter-header");
+  /* Owner → BP appointment (consultant-details + owner-signature), not consultant
+     dual-signature letters (signature-table). The old sniff also matched architect
+     appointment and forced left-aligned Sub/Project/Ref. */
   const isAuthorityAppointmentLetter =
     hasLetterHeader &&
     metaHtml.includes("subject-reference-table") &&
-    !isAcceptanceLetter;
+    !isAcceptanceLetter &&
+    (metaHtml.includes("owner-signature") ||
+      metaHtml.includes("consultant-details"));
   // Concession and other building-permission HTML maps to templateType Architect
   // but is not an appointment letter — Architect margins/CSS hide those forms.
   const letterLayout =
@@ -2386,18 +2438,16 @@ function injectPaginatedStyles(
     ? isFormGridSheet
       ? formGridMarginBottom
       : "24pt"
-    : isAcceptanceLetter
-      ? "120pt"
-      : isAuthorityAppointmentLetter
-        ? "40pt"
-        : useArchitectLayout
-          ? "56pt"
-          : letterLayout
-            ? "64pt"
-            : isLetterheadedForm
-              ? // Clear gold/address footer; long multi-CTS meta needs the extra ~12pt for DSC.
-                "84pt"
-              : "56pt";
+    : isAuthorityAppointmentLetter || isAcceptanceLetter
+      ? "40pt"
+      : useArchitectLayout
+        ? "56pt"
+        : letterLayout
+          ? "64pt"
+          : isLetterheadedForm
+            ? // Clear letterhead footer; do not over-reserve (orphans Valid/Date on page 2).
+              "58pt"
+            : "56pt";
   /* Page # sits in the clear strip under the letterhead footer (see background-size). */
   const letterheadPageNumStrip =
     isAuthorityAppointmentLetter || useLetterheadFirstPageClearance ? "16pt" : "18pt";
@@ -2421,21 +2471,9 @@ function injectPaginatedStyles(
           : letterLayout
             ? "48pt"
             : "12pt";
-  /* Modest bottom content pad — page margin owns letterhead-footer clearance. */
+  /* Bottom inset is @page margin only — no extra content padding on any application. */
   const contentPaddingBottom =
-    isFormGridSheet && !reserveLetterheadChrome
-      ? "0"
-      : isAcceptanceLetter
-        ? "12pt"
-        : isAuthorityAppointmentLetter
-          ? "10pt"
-          : useArchitectLayout
-            ? "8pt"
-            : letterLayout
-              ? "24pt"
-              : isLetterheadedForm
-                ? "2pt"
-                : "12pt";
+    isFormGridSheet && !reserveLetterheadChrome ? "0" : "0pt";
   /*
    * Clear scanned letterhead logo + firm name above first content.
    * Letterhead JPEG is stretched to the page, so the brand mark often occupies the
@@ -2493,6 +2531,8 @@ function injectPaginatedStyles(
   let resolvedPageMarginBottom = pageMarginBottom;
   let resolvedContentPaddingTop = contentPaddingTop;
   let resolvedContentPaddingBottom = contentPaddingBottom;
+  /** Annexures (PAC, supervision): cap footer reserve so sign tails are not orphans on p2. */
+  const letterheadedFormFooterReservePt = 58;
   if (customInset) {
     const pageWidthPt = wantsA3Page
       ? A4_PAGE_HEIGHT_PT
@@ -2509,6 +2549,13 @@ function injectPaginatedStyles(
       pageWidthPt,
       pageHeightPt
     );
+    if (isLetterheadedForm) {
+      const logoClearFirstTopPt = parseFloat(effectivePageMarginTopFirst) || 115;
+      margins.topPt = Math.max(margins.topPt, logoClearFirstTopPt);
+      if (margins.bottomPt > letterheadedFormFooterReservePt) {
+        margins.bottomPt = letterheadedFormFooterReservePt;
+      }
+    }
     resolvedPageMarginTopFirst = formatPt(margins.topPt);
     resolvedPageMarginBottom = formatPt(margins.bottomPt);
     pageMarginLeft = formatPt(margins.leftPt);
@@ -2523,10 +2570,16 @@ function injectPaginatedStyles(
     metaHtml.includes("eeb-tab-line") || metaHtml.includes("acceptance-letter-body")
       ? `
   /* Acceptance: narrative paras get first-line tab; closing / Thanking you stay flush. */
+  .pagedjs_page_content .WordSection1 > p,
+  .pagedjs_page_content .acceptance-letter-body .eeb-tab-line,
+  .pagedjs_page_content .acceptance-closing .eeb-tab-line {
+    margin: 0 0 4px 0 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
+  }
   .pagedjs_page_content .eeb-tab-line {
     display: block !important;
     padding-left: 0 !important;
-    margin: 0 0 4pt 0 !important;
+    margin: 0 0 4px 0 !important;
     box-sizing: border-box !important;
     width: 100% !important;
     max-width: 100% !important;
@@ -2534,7 +2587,7 @@ function injectPaginatedStyles(
     text-justify: inter-word !important;
     text-align-last: left !important;
     hyphens: none !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .eeb-tab-line.opening,
   .pagedjs_page_content .eeb-tab-line.acceptance-body {
@@ -2555,65 +2608,103 @@ function injectPaginatedStyles(
     text-indent: 0 !important;
   }
   .pagedjs_page_content .acceptance-sign-block,
-  .pagedjs_page_content .acceptance-cc-box,
   .pagedjs_page_content .acceptance-sign-block .signature-intro,
   .pagedjs_page_content .acceptance-sign-block .signature-company,
   .pagedjs_page_content .acceptance-sign-block .signature-line,
   .pagedjs_page_content .acceptance-sign-block .architect-block,
   .pagedjs_page_content .acceptance-sign-block .dsc-stamp-slot,
-  .pagedjs_page_content .acceptance-cc-box p {
+  .pagedjs_page_content .acceptance-cc-box {
     margin-left: 0 !important;
     padding-left: 0 !important;
     text-indent: 0 !important;
+  }
+  .pagedjs_page_content .acceptance-sign-block .signature-intro,
+  .pagedjs_page_content .acceptance-sign-block .signature-company,
+  .pagedjs_page_content .acceptance-sign-block .signature-line,
+  .pagedjs_page_content .acceptance-sign-block .architect-block,
+  .pagedjs_page_content .acceptance-cc-box > p:not(.address-justify-block),
+  .pagedjs_page_content .acceptance-cc-box p.acceptance-cc-label,
+  .pagedjs_page_content .acceptance-cc-box p.cc-note {
     text-align: left !important;
   }
+  .pagedjs_page_content .acceptance-cc-box p.address-justify-block,
+  .pagedjs_page_content .to-content p.address-justify-block,
+  .pagedjs_page_content .cc-content p.address-justify-block,
+  .pagedjs_page_content p.address-justify-block {
+    width: 100% !important;
+    max-width: 100% !important;
+    display: block !important;
+    box-sizing: border-box !important;
+    white-space: normal !important;
+    overflow-wrap: break-word !important;
+    text-align: justify !important;
+    text-justify: inter-word !important;
+    text-align-last: left !important;
+    hyphens: none !important;
+    margin: 0 !important;
+  }
+  .pagedjs_page_content p.address-justify-block .value-bold {
+    display: inline !important;
+    font-weight: bold !important;
+  }
+  .pagedjs_page_content p.address-justify-block br {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    line-height: inherit !important;
+  }
   .pagedjs_page_content .acceptance-closing {
-    page-break-inside: avoid !important;
-    break-inside: avoid !important;
-    padding-bottom: 40pt !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+    padding-bottom: 0 !important;
     margin-bottom: 0 !important;
   }
   .pagedjs_page_content .acceptance-sign-block {
     width: 100% !important;
     max-width: 100% !important;
-    margin-top: 6pt !important;
-    page-break-inside: avoid !important;
-    break-inside: avoid !important;
+    margin-top: 0 !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
   }
   .pagedjs_page_content .acceptance-sign-block .signature-intro,
   .pagedjs_page_content .acceptance-sign-block .signature-company {
     margin: 0 !important;
-    line-height: 1.2 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   /* Pocket = 60px stamp + equal air above/below (For … and Architect both clear). */
   .pagedjs_page_content .acceptance-sign-block .dsc-stamp-slot {
     height: 60px !important;
-    margin-top: 14px !important;
-    margin-bottom: 14px !important;
+    margin-top: 2px !important;
+    margin-bottom: 2px !important;
   }
   .pagedjs_page_content .acceptance-sign-block .signature-line {
     margin-top: 0 !important;
     margin-bottom: 0 !important;
-    line-height: 1.2 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .acceptance-sign-block .architect-block .meta-line {
     margin: 0 !important;
-    line-height: 1.15 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
-  .pagedjs_page_content .acceptance-cc-box {
-    margin-top: 8pt !important;
+  .pagedjs_page_content .acceptance-cc-box,
+  .pagedjs_page_content .cc-box.acceptance-cc-box {
+    margin-top: 6pt !important;
     margin-bottom: 0 !important;
     padding-bottom: 0 !important;
     page-break-inside: avoid !important;
     break-inside: avoid !important;
   }
+  /* Template <style> still sets .acceptance-closing { padding-bottom: 40pt } until Storage sync. */
+  .pagedjs_page_content .acceptance-closing,
+  .pagedjs_page_content div.acceptance-closing {
+    padding-bottom: 0 !important;
+    margin-bottom: 0 !important;
+  }
   .pagedjs_page_content .acceptance-cc-box .cc-note {
     margin-top: 4pt !important;
     margin-bottom: 0 !important;
-  }
-  /* Shorter page-number inset so the last content line is not eaten by the footer band. */
-  .pagedjs_margin-bottom-center {
-    padding-bottom: 18pt !important;
+    page-break-before: avoid !important;
+    break-before: avoid !important;
   }
   .pagedjs_page_content .acceptance-bottom-space {
     display: none !important;
@@ -2661,7 +2752,7 @@ function injectPaginatedStyles(
   .pagedjs_page_content .letter-header .to-content p,
   .pagedjs_page_content .letter-header .bp-recipient-line {
     margin: 0 !important;
-    line-height: 1.2 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .subject-reference-table {
     margin-top: 4pt !important;
@@ -2669,8 +2760,8 @@ function injectPaginatedStyles(
   }
   .pagedjs_page_content .subject-reference-table td {
     padding-top: 1pt !important;
-    padding-bottom: 1pt !important;
-    line-height: 1.25 !important;
+    padding-bottom: 0 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .WordSection1 > p,
   .pagedjs_page_content .WordSection1 > p.opening {
@@ -2684,7 +2775,7 @@ function injectPaginatedStyles(
   .pagedjs_page_content .label-value-table.consultant-details td {
     padding-top: 0 !important;
     padding-bottom: 0 !important;
-    line-height: 1.2 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   /* Full-width wrapper so nested C.C. can flush left; signature bits stay right. */
   .pagedjs_page_content .owner-signature {
@@ -2724,7 +2815,7 @@ function injectPaginatedStyles(
   .pagedjs_page_content .owner-signature .signature-name,
   .pagedjs_page_content .owner-signature .signature-designation-below {
     margin: 0 !important;
-    line-height: 1.25 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     text-align: right !important;
     align-self: flex-end !important;
   }
@@ -2758,7 +2849,7 @@ function injectPaginatedStyles(
   .pagedjs_page_content .owner-signature .cc-box .cc-content {
     display: table-cell !important;
     vertical-align: top !important;
-    line-height: 1.2 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     text-align: left !important;
   }
   .pagedjs_page_content .owner-signature .cc-box .cc-note {
@@ -2790,6 +2881,61 @@ ${applicationLetterTypographyRootCss()}
     padding-bottom: 0 !important;
     margin-top: 0 !important;
     min-height: 0 !important;
+  }
+  ${
+    letterLayout
+      ? ""
+      : `
+  /*
+   * Shared application-templates.css sets p/table { break-inside: avoid-page }.
+   * Rules scoped only under .pagedjs_page_content run too late — Paged.js measures
+   * main.page before the wrapper exists, so two-line signer tails orphan on page 2.
+   */
+  main.page.letter-dense p,
+  main.page.letter-dense table,
+  main.page.letter-dense tr,
+  main.page.letter-dense td,
+  main.page.letter-dense .closing,
+  main.page.letter-dense .sig,
+  main.page.letter-dense .architect-block,
+  main.page.letter-dense .consultant-block,
+  main.page.letter-dense .dsc-stamp-slot,
+  div.page.letter-dense p,
+  div.page.letter-dense table,
+  div.page.letter-dense tr,
+  div.page.letter-dense td,
+  div.page.letter-dense .closing,
+  div.page.letter-dense .sig,
+  div.page.letter-dense .architect-block,
+  div.page.letter-dense .consultant-block,
+  div.page.letter-dense .dsc-stamp-slot {
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+    break-before: auto !important;
+    page-break-before: auto !important;
+  }
+  main.page.letter-dense .dsc-stamp-slot,
+  div.page.letter-dense .dsc-stamp-slot {
+    height: 40px !important;
+    margin-top: 2px !important;
+    margin-bottom: 2px !important;
+  }
+  main.page.letter-dense .sig,
+  div.page.letter-dense .sig {
+    display: contents !important;
+  }
+  main.page.letter-dense .architect-block .meta-line:nth-last-child(2),
+  main.page.letter-dense .architect-block > p:last-child,
+  main.page.letter-dense .consultant-block .meta-line:nth-last-child(2),
+  main.page.letter-dense .consultant-block > p:last-child,
+  div.page.letter-dense .architect-block .meta-line:nth-last-child(2),
+  div.page.letter-dense .architect-block > p:last-child,
+  div.page.letter-dense .consultant-block .meta-line:nth-last-child(2),
+  div.page.letter-dense .consultant-block > p:last-child {
+    break-before: avoid !important;
+    page-break-before: avoid !important;
+  }
+  `
   }
 
   /* Letterhead-safe A4 content frame.
@@ -2877,8 +3023,20 @@ ${applicationLetterTypographyRootCss()}
   .pagedjs_page_content div.page {
     margin: 0 !important;
     padding: 0 !important;
+    padding-bottom: 0 !important;
     min-height: auto !important;
     width: 100% !important;
+  }
+  .pagedjs_page_content .to-label,
+  .pagedjs_page_content .to-row .to-label,
+  .pagedjs_page_content .to-block .to-label,
+  .pagedjs_page_content .letter-header .address-qr-date-row td,
+  .pagedjs_page_content .letter-header .qr-cell,
+  .pagedjs_page_content .subject-reference-table td,
+  .pagedjs_page_content .subject-reference-table tr:last-child td,
+  .pagedjs_page_content .acceptance-closing,
+  .pagedjs_page_content div.acceptance-closing {
+    padding-bottom: 0 !important;
   }
 
   /* Carlito is metric-compatible with Calibri (Google's open-source clone).
@@ -3093,7 +3251,7 @@ ${applicationLetterTypographyRootCss()}
     width: 100% !important;
     border-collapse: collapse !important;
     table-layout: fixed !important;
-    margin: 8px 0 10px !important;
+    margin: 0 0 8px !important;
   }
   .pagedjs_page_content .subject-reference-table tbody {
     display: table-row-group !important;
@@ -3103,8 +3261,8 @@ ${applicationLetterTypographyRootCss()}
   }
   .pagedjs_page_content .subject-reference-table td {
     display: table-cell !important;
-    padding: 0.25em 0 1em !important;
-    line-height: 1.5 !important;
+    padding: 0.15em 0 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     vertical-align: top !important;
   }
   .pagedjs_page_content .subject-reference-table .sr-label {
@@ -3120,7 +3278,10 @@ ${applicationLetterTypographyRootCss()}
   }
   .pagedjs_page_content .subject-reference-table .sr-value {
     display: table-cell !important;
-    text-align: left !important;
+    text-align: justify !important;
+    text-justify: inter-word !important;
+    text-align-last: left !important;
+    hyphens: none !important;
     overflow-wrap: break-word !important;
   }
 
@@ -3189,41 +3350,43 @@ ${applicationLetterTypographyRootCss()}
   }
   /*
    * Global letter typography for EVERY letterheaded form (Supervision, Document
-   * Checklist, Plot Area, Notice/Plinth/DCC, …). Match demo appointment PDF:
-   * 10pt / line-height 1.5, Word-style inter-word justify, near-zero vertical
-   * margins — never shrink meta to 9pt. Spill to page 2 if needed.
+   * Checklist, Plot Area, Notice/Plinth/DCC, …). Same as appointment:
+   * 11pt / var(--application-letter-line-height) (1.5), Word-style inter-word justify.
+   * Spill to page 2 if needed.
    */
   .pagedjs_page_content,
   .pagedjs_page_content .page,
   .pagedjs_page_content main.page {
     font-size: var(--application-letter-body-font-size) !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .annexure {
     margin: 0 !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     font-size: var(--application-letter-body-font-size) !important;
     text-align: center !important;
   }
   .pagedjs_page_content .form-title {
     margin: 0 0 1px !important;
     font-size: var(--application-letter-title-font-size) !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     text-align: center !important;
   }
   .pagedjs_page_content .form-subtitle {
     margin: 0 0 2px !important;
     font-size: var(--application-letter-body-font-size) !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     text-align: center !important;
   }
   .pagedjs_page_content .to-block {
     margin: 0 0 1px !important;
   }
   .pagedjs_page_content .to-block .to-label,
-  .pagedjs_page_content .to-block .to-content p {
+  .pagedjs_page_content .to-block .to-content p,
+  .pagedjs_page_content .letter-header .to-content p,
+  .pagedjs_page_content .letter-header .bp-recipient-line {
     margin: 0 !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     text-align: left !important;
   }
   /* Stacked form To: indent address to the shared value column. */
@@ -3241,9 +3404,12 @@ ${applicationLetterTypographyRootCss()}
   .pagedjs_page_content .meta-table td,
   .pagedjs_page_content .label-value-table td {
     padding: 0.15em 0 !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     vertical-align: top !important;
     font-size: var(--application-letter-body-font-size) !important;
+  }
+  .pagedjs_page_content .meta-table.meta-labels-left .lbl {
+    text-align: left !important;
   }
   .pagedjs_page_content .meta-table .lbl,
   .pagedjs_page_content .field-label {
@@ -3254,7 +3420,7 @@ ${applicationLetterTypographyRootCss()}
     font-weight: normal !important;
     padding-right: 6px !important;
     font-size: var(--application-letter-body-font-size) !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .meta-colon,
   .pagedjs_page_content .field-colon {
@@ -3265,12 +3431,18 @@ ${applicationLetterTypographyRootCss()}
     padding: 0.15em 4px !important;
   }
   .pagedjs_page_content .meta-table td:last-child,
-  .pagedjs_page_content .field-value {
-    text-align: left !important;
+  .pagedjs_page_content .field-value,
+  .pagedjs_page_content .section-value,
+  .pagedjs_page_content .project-details .section-value,
+  .pagedjs_page_content .subject-text {
+    text-align: justify !important;
+    text-justify: inter-word !important;
+    text-align-last: left !important;
+    hyphens: none !important;
     word-break: break-word !important;
     overflow-wrap: anywhere !important;
     font-size: var(--application-letter-body-font-size) !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .meta-table .value-bold,
   .pagedjs_page_content .field-value .value-bold {
@@ -3297,26 +3469,32 @@ ${applicationLetterTypographyRootCss()}
   /*
    * Subject/Project/Ref on letterheaded forms — same --letter-lead-col as To.
    */
-  .pagedjs_page_content .subject-reference-table {
+  .pagedjs_page_content .subject-reference-table,
+  .pagedjs_page_content table.subject-table {
     width: 100% !important;
     border-collapse: collapse !important;
     table-layout: fixed !important;
     margin: 0 0 8px !important;
   }
-  .pagedjs_page_content .subject-reference-table tbody {
+  .pagedjs_page_content .subject-reference-table tbody,
+  .pagedjs_page_content table.subject-table tbody {
     display: table-row-group !important;
   }
-  .pagedjs_page_content .subject-reference-table tr {
+  .pagedjs_page_content .subject-reference-table tr,
+  .pagedjs_page_content table.subject-table tr {
     display: table-row !important;
   }
-  .pagedjs_page_content .subject-reference-table td {
+  .pagedjs_page_content .subject-reference-table td,
+  .pagedjs_page_content table.subject-table td {
     display: table-cell !important;
-    padding: 0.25em 0 1em !important;
-    line-height: 1.5 !important;
+    padding: 0.15em 0 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     vertical-align: top !important;
     font-size: var(--application-letter-body-font-size) !important;
   }
-  .pagedjs_page_content .sr-label {
+  .pagedjs_page_content .sr-label,
+  .pagedjs_page_content .subject-table .label,
+  .pagedjs_page_content table.subject-table td.label {
     display: table-cell !important;
     width: var(--letter-lead-col) !important;
     min-width: var(--letter-lead-col) !important;
@@ -3326,16 +3504,21 @@ ${applicationLetterTypographyRootCss()}
     font-weight: normal !important;
     padding-right: 0 !important;
     font-size: var(--application-letter-body-font-size) !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     box-sizing: border-box !important;
   }
-  .pagedjs_page_content .sr-value {
+  .pagedjs_page_content .sr-value,
+  .pagedjs_page_content .subject-table .subject-text,
+  .pagedjs_page_content table.subject-table td:last-child {
     display: table-cell !important;
-    text-align: left !important;
+    text-align: justify !important;
+    text-justify: inter-word !important;
+    text-align-last: left !important;
+    hyphens: none !important;
     word-break: break-word !important;
     overflow-wrap: anywhere !important;
     font-size: var(--application-letter-body-font-size) !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .sr-value .value-bold {
     font-weight: bold !important;
@@ -3344,7 +3527,7 @@ ${applicationLetterTypographyRootCss()}
   .pagedjs_page_content .page > p,
   .pagedjs_page_content main.page > p {
     margin: 0 0 4px !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     text-align: justify !important;
     text-justify: inter-word !important;
     text-align-last: left !important;
@@ -3353,7 +3536,10 @@ ${applicationLetterTypographyRootCss()}
   /* Dated / right-aligned date lines (e.g. NOCAS Site Elevation). */
   .pagedjs_page_content p.right,
   .pagedjs_page_content .page > p.right,
-  .pagedjs_page_content main.page > p.right {
+  .pagedjs_page_content main.page > p.right,
+  .pagedjs_page_content p.pac-date,
+  .pagedjs_page_content main.page > p.pac-date,
+  .pagedjs_page_content main.page.letter-dense > p.pac-date {
     text-align: right !important;
     text-align-last: right !important;
     text-justify: auto !important;
@@ -3364,14 +3550,14 @@ ${applicationLetterTypographyRootCss()}
     text-justify: inter-word !important;
     text-align-last: left !important;
     hyphens: none !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .closing {
     margin-top: 0 !important;
   }
   .pagedjs_page_content .closing > p {
     margin: 0 !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     text-align: left !important;
   }
   .pagedjs_page_content .sig {
@@ -3379,7 +3565,7 @@ ${applicationLetterTypographyRootCss()}
   }
   .pagedjs_page_content .sig > p {
     margin: 0 !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     text-align: left !important;
   }
   .pagedjs_page_content .closing .cc {
@@ -3387,15 +3573,24 @@ ${applicationLetterTypographyRootCss()}
   }
   .pagedjs_page_content .closing .cc p {
     margin: 0 !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     text-align: left !important;
   }
   .pagedjs_page_content .signer-role,
   .pagedjs_page_content .architect-block .meta-line,
   .pagedjs_page_content .consultant-block .meta-line {
     margin: 0 !important;
-    line-height: 1.5 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     text-align: left !important;
+  }
+  .pagedjs_page_content .architect-block .architect-sign-date,
+  .pagedjs_page_content .consultant-block .architect-sign-date {
+    margin-top: 1em !important;
+  }
+  .pagedjs_page_content .letter-dense .architect-block .meta-line.architect-sign-date,
+  .pagedjs_page_content .letter-dense .consultant-block .meta-line.architect-sign-date {
+    margin-top: 1em !important;
+    margin-bottom: 0 !important;
   }
   .pagedjs_page_content p {
     orphans: 1;
@@ -3413,15 +3608,15 @@ ${applicationLetterTypographyRootCss()}
     font-size: clamp(28px, 4.2vw, 36px) !important;
   }
   /*
-   * Opt-in densify (main.page.letter-dense): Supervision memos + Architect PAC
-   * + NOCAS Undertaking 1B + MahaRERA Format A. Keep 10pt; lh 1.25.
-   * Selectors must beat global main.page > p { line-height: 1.5 !important }
+   * Opt-in densify (main.page.letter-dense): tighter vertical margins only —
+   * same 11pt + line-height as appointment (var(--application-letter-line-height)).
+   * Selectors must beat global main.page > p line-height.
    * (0,2,2) — otherwise densify never reaches body paragraphs.
    */
   .pagedjs_page_content .letter-dense,
   .pagedjs_page_content .letter-dense.page,
   .pagedjs_page_content main.page.letter-dense {
-    line-height: 1.25 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .letter-dense .annexure,
   .pagedjs_page_content .letter-dense .form-title,
@@ -3452,7 +3647,7 @@ ${applicationLetterTypographyRootCss()}
   .pagedjs_page_content .letter-dense .architect-block .meta-line,
   .pagedjs_page_content .letter-dense .consultant-block .meta-line {
     margin: 0 !important;
-    line-height: 1.25 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .letter-dense .subject-reference-table {
     margin: 0 0 1px !important;
@@ -3492,7 +3687,7 @@ ${applicationLetterTypographyRootCss()}
   /*
    * letter-dense closing: never keep-together under letterhead chrome —
    * nested avoid + 84pt footer clearance parks the signer on page 2.
-   * Densify rhythm (lh 1.25) keeps Place/Date above the letterhead footer.
+   * Densify rhythm keeps Place/Date above the letterhead footer.
    */
   .pagedjs_page_content .letter-dense .closing {
     margin-top: 6px !important;
@@ -3501,13 +3696,33 @@ ${applicationLetterTypographyRootCss()}
     break-before: auto !important;
     page-break-before: auto !important;
   }
+  .pagedjs_page_content .letter-dense .sig,
+  .pagedjs_page_content .letter-dense .architect-block,
+  .pagedjs_page_content .letter-dense .consultant-block,
+  .pagedjs_page_content .letter-dense .architect-block .meta-line,
+  .pagedjs_page_content .letter-dense .dsc-stamp-slot {
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+    break-before: auto !important;
+    page-break-before: auto !important;
+  }
   .pagedjs_page_content .letter-dense table th,
   .pagedjs_page_content .letter-dense table td {
     padding: 2px 4px !important;
-    line-height: 1.25 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .letter-dense .dsc-stamp-slot {
-    height: 48px !important;
+    height: 40px !important;
+  }
+  .pagedjs_page_content .letter-dense .sig {
+    display: contents !important;
+  }
+  .pagedjs_page_content .letter-dense .architect-block .meta-line:nth-last-child(2),
+  .pagedjs_page_content .letter-dense .architect-block > p:last-child,
+  .pagedjs_page_content .letter-dense .consultant-block .meta-line:nth-last-child(2),
+  .pagedjs_page_content .letter-dense .consultant-block > p:last-child {
+    break-before: avoid !important;
+    page-break-before: avoid !important;
   }
   .pagedjs_page_content .letter-dense .sig-grid {
     margin-top: 4px !important;
@@ -3523,7 +3738,7 @@ ${applicationLetterTypographyRootCss()}
   ${
     isFormGridSheet
       ? `
-  /* CFO / particulars grid: match Word A4 landscape (Arial 10pt, natural flow). */
+  /* CFO / particulars grid: Arial; same 11pt + line-height as appointment letters. */
   .pagedjs_page_content .form-grid,
   .pagedjs_page_content .form-grid * {
     font-family: Arial, Helvetica, sans-serif !important;
@@ -3533,12 +3748,12 @@ ${applicationLetterTypographyRootCss()}
   .pagedjs_page_content main.page,
   .pagedjs_page_content main.page.form-grid {
     font-size: var(--application-letter-body-font-size) !important;
-    line-height: 1.15 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .form-grid .form-title {
     margin: 0 0 8px !important;
     font-size: var(--application-letter-title-font-size) !important;
-    line-height: 1.25 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .form-grid .grid {
     margin: 0 !important;
@@ -3554,7 +3769,7 @@ ${applicationLetterTypographyRootCss()}
   .pagedjs_page_content .form-grid .grid td {
     padding: 5px 6px !important;
     font-size: var(--application-letter-body-font-size) !important;
-    line-height: 1.15 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .form-grid .grid .part {
     width: 27% !important;
@@ -3570,7 +3785,7 @@ ${applicationLetterTypographyRootCss()}
   }
   .pagedjs_page_content .form-grid .note {
     font-size: var(--application-letter-note-font-size) !important;
-    line-height: 1.15 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .form-grid .closing,
   .pagedjs_page_content .form-grid .sig {
@@ -3579,7 +3794,7 @@ ${applicationLetterTypographyRootCss()}
   .pagedjs_page_content .form-grid .closing > p,
   .pagedjs_page_content .form-grid .sig > p {
     font-size: var(--application-letter-body-font-size) !important;
-    line-height: 1.35 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   `
       : ""
@@ -4236,6 +4451,12 @@ export async function fetchApplicationPreviewHtmlRaw(
     const refreshed = await supabase.auth.refreshSession();
     access_token = refreshed.data.session?.access_token;
   }
+
+  injectOwnerAddressSeedsFromPreviewSource(formValues, source);
+  reapplyApplicantAddressLayoutOnFieldMap(formValues, {
+    ownerCity: source?.clientCity,
+    ownerPincode: source?.clientPincode,
+  });
 
   const response = await fetch("/api/application-preview-html", {
     method: "POST",

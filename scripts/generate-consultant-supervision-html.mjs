@@ -11,22 +11,22 @@ const ROOT = path.resolve(import.meta.dirname, "..", "html", "General", "consult
 
 /** Default letterheaded-form rhythm (Notice, etc.). */
 const CSS_LH = "1.5";
-/** Opt-in densify for Supervision + Architect PAC (pipeline .letter-dense). */
-const CSS_LH_DENSE = "1.25";
+/** Supervision + Architect PAC (pipeline .letter-dense) — same lh as appointment letters. */
+const CSS_LH_DENSE = "1.5";
 
 function buildCss(lineHeight) {
   const note =
     lineHeight === CSS_LH_DENSE
-      ? "Match pipeline letter-dense: 10pt / lh 1.25 (Supervision / PAC fit page 1)."
-      : "Match pipeline letter typography: 10pt / lh 1.5, Word-style inter-word justify.";
+      ? "Match pipeline letter typography: 11pt / lh 1.5 (letter-dense)."
+      : "Match pipeline letter typography: 11pt / lh 1.5, Word-style inter-word justify.";
   return `
 @page { size:A4; margin:17mm; }
 *{box-sizing:border-box}
 /* ${note} */
-body{margin:0;background:#fff;color:#111;font-family:"Times New Roman",Times,serif;font-size:10pt;line-height:${lineHeight}}
+body{margin:0;background:#fff;color:#111;font-family:"Times New Roman",Times,serif;font-size:11pt;line-height:${lineHeight}}
 .page{width:210mm;min-height:0;margin:14px auto;background:#fff;padding:17mm}
 .form-title{text-align:center;font-weight:bold;text-decoration:underline;font-size:11pt;margin:0 0 1px;line-height:${lineHeight}}
-.annexure{text-align:center;font-weight:bold;margin:0;line-height:${lineHeight};font-size:10pt}
+.annexure{text-align:center;font-weight:bold;margin:0;line-height:${lineHeight};font-size:11pt}
 .bold{font-weight:bold}
 .value-bold{font-weight:bold}
 .cc-label{font-weight:normal}
@@ -66,12 +66,29 @@ const CSS_DENSE = buildCss(CSS_LH_DENSE);
 
 const vb = (t) => `<span class="value-bold">${t}</span>`;
 const dscSlot = () => `<div class="dsc-stamp-slot" aria-hidden="true"></div>`;
-const architectSignerBlock = () => `<div class="architect-block">
+const architectSignerBlock = (opts = {}) => {
+  const addr = opts.includeAddress
+    ? `<p class="meta-line"><span class="meta-label">Address:</span> ${vb("{{ARCHITECT_ADDRESS_LINE_1}}")}</p>
+<p class="meta-line">${vb("{{ARCHITECT_ADDRESS_LINE_2}}")}</p>
+<p class="meta-line">${vb("{{ARCHITECT_ADDRESS_LINE_3}}")}</p>`
+    : "";
+  const dateLine = `<p class="meta-line architect-sign-date">Date: ${vb("{{LETTER_DATE}}")}</p>`;
+  return `<div class="architect-block">
 <p class="signer-role">${vb("{{ARCHITECT_OR_LS_ROLE}}")}</p>
 <p class="meta-line"><span class="meta-label">Name:</span> ${vb("{{ARCHITECT_LS_NAME}}")}</p>
 <p class="meta-line"><span class="meta-label">{{ARCHITECT_OR_LS_REG_LABEL}}:</span> ${vb("{{ARCHITECT_LS_REG_NO}}")}</p>
 <p class="meta-line"><span class="meta-label">Valid upto:</span> ${vb("{{ARCHITECT_LS_VALIDITY}}")}</p>
-<p>Date: ${vb("{{LETTER_DATE}}")}</p>
+${addr}
+${dateLine}
+</div>`;
+};
+const architectFirmSignClosing = (opts = {}) => `<div class="closing">
+<p>Yours Faithfully,</p>
+<div class="sig">
+<p>For ${vb("{{CONSULTANT_FIRM}}")},</p>
+<div class="dsc-stamp-slot dsc-stamp-slot--consultant" aria-hidden="true"></div>
+${architectSignerBlock(opts)}
+</div>
 </div>`;
 const consultantSignerBlock = (roleLabel, nameToken) => `<div class="consultant-block">
 <p class="signer-role">${roleLabel}</p>
@@ -81,8 +98,6 @@ const consultantSignerBlock = (roleLabel, nameToken) => `<div class="consultant-
 <p>Date: ${vb("{{LETTER_DATE}}")}</p>
 </div>`;
 const closing = (sigInner, cc) => `<div class="closing">
-<p>Thanking you,</p>
-<p>Yours Faithfully,</p>
 <div class="sig">
 ${sigInner}
 </div>
@@ -108,6 +123,13 @@ ${metaRow("Division/ Village/ T.P. Scheme No.", `${vb("{{DIVISION}}")} / ${vb("{
 ${metaRow("Type of Development", vb("{{TYPE_OF_DEVELOPMENT}}"))}
 ${metaRow("Road Name", vb("{{PROPERTY_ADDRESS}}"))}
 ${metaRow("Ward", vb("{{WARD}}"))}
+</table>`;
+const plotAreaMetaTable = () => `<table class="meta-table meta-labels-left">
+${metaRow("Full Particular of the work", vb("{{PROJECT_TITLE}}"))}
+${metaRow("Plot No./ C.S. No./ C.T.S. No. / F.P No.", `${vb("{{PLOT_NO}}")} / ${vb("{{CS_NO}}")} / ${vb("{{CTS_NO}}")} / ${vb("{{FP_NO}}")}`)}
+${metaRow("Division/ Village/ T.P. Scheme No.", `${vb("{{DIVISION}}")} / ${vb("{{VILLAGE}}")} / ${vb("{{TPS_NO}}")}`)}
+${metaRow("Ward", vb("{{WARD}}"))}
+${metaRow("Name of Owner", vb("{{CLIENT_NAME}}"))}
 </table>`;
 const subjectReference = (subjectHtml, refHtml) => `<table class="subject-reference-table">
 <tr><td class="sr-label">Subject:</td><td class="sr-value">${subjectHtml}</td></tr>
@@ -260,9 +282,9 @@ ${subjectReference(vb("Acceptance of Supervision"), `Proposal File No. ${vb("{{F
 ${metaTable()}
 <p class="body-indent">will be carried out under my supervision. All the materials (type and grade) and the workmanship of the work will generally tally with the general specifications submitted along with the plans and the work will be carried out according to the sanctioned plans. I shall be responsible for the execution of the work in all respects.</p>
 <p class="body-indent">This is for your information &amp; record please.</p>
+<p class="body-indent">Thanking you,</p>
 ${closing(
-  `<p>For ${vb("{{CONSULTANT_FIRM}}")},</p>
-${dscSlot()}
+  `${dscSlot()}
 ${architectSignerBlock()}`,
   `<div class="cc">
 <p><span class="cc-label">C.C. to:</span>&nbsp;&nbsp;<span class="bold">{{OWNER_OR_DEVELOPER}}</span></p>
@@ -288,9 +310,9 @@ ${subjectReference(vb("Acceptance of Supervision"), `Proposal File No. ${vb("{{F
 ${metaTable()}
 <p class="body-indent">will be carried out under my supervision. All the materials (type and grade) and the workmanship of the work will generally tally with the general specifications submitted along with the plans and the work will be carried out according to the sanctioned plans. I shall be responsible for the execution of the work in all respects.</p>
 <p class="body-indent">This is for your information &amp; record please.</p>
+<p class="body-indent">Thanking you,</p>
 ${closing(
-  `<p>For ${vb("{{CONSULTANT_FIRM}}")},</p>
-${dscSlot()}
+  `${dscSlot()}
 ${consultantSignerBlock(r.title, r.nameToken)}`,
   `<div class="cc">
 <p><span class="cc-label">C.C. to:</span>&nbsp;&nbsp;<span class="bold">{{OWNER_OR_DEVELOPER}}</span></p>
@@ -308,20 +330,19 @@ function plotAreaCertificateBody() {
   return `
 <div class="annexure">ANNEXURE 3</div>
 <div class="form-title">PLOT AREA CERTIFICATE</div>
+<p class="pac-date">Date: ${vb("{{LETTER_DATE}}")}</p>
 ${bpToBlock()}
-${subjectReference(vb("Acceptance of Supervision"), `Proposal File No. ${vb("{{FILE_NO}}")}`)}
-${metaTable()}
-<p class="body-indent">I have submitted a proposal on behalf of my/our client Shri/M/s. ${vb("{{CLIENT_NAME}}")} for the proposed development on the above referred plot.</p>
-<p class="body-indent">The area of the plot is ${vb("{{PLOT_AREA}}")} sq. m as per the P.R. Cards obtained from city Survey office dated ${vb("{{DATE_OF_PRC}}")}.</p>
-<p class="body-indent">In order to verify the plot area, I/We have carried out the survey of the said plot through our staff to ascertain correctness of the area mentioned in the Property Register Card. The said survey has been carried out on the basis of the boundaries of the plot shown by the Owner/Client.</p>
-<p class="body-indent">The said area as per the survey now works out to ${vb("{{PLOT_AREA}}")} sq. m. and F.S.I. is claimed for the plot area ${vb("{{PLOT_AREA}}")} sq. m.</p>
+<p class="pac-subject">Subject: Proposed development on plot</p>
+${plotAreaMetaTable()}
+<p class="pac-reference">Reference: Building Proposal File No. ${vb("{{FILE_NO}}")}</p>
+<p>Sir,</p>
+<p class="body-indent">I have submitted a proposal on behalf of my/our client Shri/M/s. ${vb("{{CLIENT_NAME}}")} for the proposed development on the above referred plot. The area of the plot is ${vb("{{PLOT_AREA}}")} sq. m as per the P.R. Cards obtained from city Survey office dated ${vb("{{DATE_OF_PRC}}")}. In order to verify the plot area, I/We have carried out the survey of the said plot through our staff to ascertain correctness of the area mentioned in the Property Register Card. The said survey has been carried out on the basis of the boundaries of the plot shown by the Owner/Client. The said area as per the survey now works out to ${vb("{{PLOT_AREA}}")} sq. m and F.S.I. is claimed for the plot area ${vb("{{PLOT_AREA}}")} sq. m</p>
 ${closing(
   `<p>For ${vb("{{CONSULTANT_FIRM}}")},</p>
 ${dscSlot()}
 ${architectSignerBlock()}`,
   ""
-)}
-`;
+)}`;
 }
 
 for (const r of roles) {
@@ -354,14 +375,7 @@ function noticeStartOfWorkBody(r) {
   const addr3 = isArchitect
     ? vb("{{ARCHITECT_ADDRESS_LINE_3}}")
     : vb("{{CONSULTANT_ADDRESS_LINE3}}");
-  return `
-<div class="annexure">ANNEXURE 13</div>
-<div class="form-subtitle">[Regulations No.11(2) and Section 347(i)(a) of the Mumbai Municipal Corporation Act, 1888]</div>
-<div class="form-title">Form of Notice for Start of Work</div>
-${bpToBlock()}
-<p>Sir,</p>
-<p class="body-indent">The development work/erection/re-erection/demolition or material alteration in/of Building No. ${vb("{{BUILDING_NO}}")} on/in ${vb("{{PLOT_CS_CTS_NO}}")} ${vb("{{VILLAGE_DIVISION}}")} situated at ${vb("{{PROPERTY_ADDRESS}}")} Ward ${vb("{{WARD}}")} will start on ${vb("{{WORK_START_DATE}}")} in accordance with your permission No. ${vb("{{FILE_NO}}")} dated ${vb("{{LAST_APPROVAL_NO}}")}, ${supervision} and in accordance with the plans sanctioned.</p>
-<div class="closing">
+  const legacyNoticeClosing = `<div class="closing">
 <p>Yours faithfully,</p>
 <div class="sig">
 <div class="dsc-stamp-slot dsc-stamp-slot--consultant" aria-hidden="true"></div>
@@ -371,7 +385,15 @@ ${bpToBlock()}
 <p>${addr3}</p>
 <p>Date: ${vb("{{LETTER_DATE}}")}</p>
 </div>
-</div>
+</div>`;
+  return `
+<div class="annexure">ANNEXURE 13</div>
+<div class="form-subtitle">[Regulations No.11(2) and Section 347(i)(a) of the Mumbai Municipal Corporation Act, 1888]</div>
+<div class="form-title">Form of Notice for Start of Work</div>
+${bpToBlock()}
+<p>Sir,</p>
+<p class="body-indent">The development work/erection/re-erection/demolition or material alteration in/of Building No. ${vb("{{BUILDING_NO}}")} on/in ${vb("{{PLOT_CS_CTS_NO}}")} ${vb("{{VILLAGE_DIVISION}}")} situated at ${vb("{{PROPERTY_ADDRESS}}")} Ward ${vb("{{WARD}}")} will start on ${vb("{{WORK_START_DATE}}")} in accordance with your permission No. ${vb("{{FILE_NO}}")} dated ${vb("{{LAST_APPROVAL_NO}}")}, ${supervision} and in accordance with the plans sanctioned.</p>
+${isArchitect ? architectFirmSignClosing({ includeAddress: true }) : legacyNoticeClosing}
 `;
 }
 
@@ -398,7 +420,9 @@ for (const r of noticeRoles) {
   await mkdir(dir, { recursive: true });
   await writeFile(
     path.join(dir, "notice-start-of-work.html"),
-    wrap("Form of Notice for Start of Work", noticeStartOfWorkBody(r)),
+    wrap("Form of Notice for Start of Work", noticeStartOfWorkBody(r), {
+      dense: r.kind === "architect",
+    }),
     "utf8"
   );
   console.log("wrote", path.join("General/consultants", r.slug, "notice-start-of-work.html"));

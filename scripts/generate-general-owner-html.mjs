@@ -79,13 +79,22 @@ function dscSlot(role = "consultant") {
   return `<div class="${cls}" aria-hidden="true"></div>`;
 }
 
-function architectSignerBlock({ includeDate = true } = {}) {
+function architectSignerBlock({ includeDate = true, includeAddress = false } = {}) {
+  const addr = includeAddress
+    ? `<p class="meta-line"><span class="meta-label">Address:</span> ${vb("{{ARCHITECT_ADDRESS_LINE_1}}")}</p>
+<p class="meta-line">${vb("{{ARCHITECT_ADDRESS_LINE_2}}")}</p>
+<p class="meta-line">${vb("{{ARCHITECT_ADDRESS_LINE_3}}")}</p>`
+    : "";
+  const dateLine = includeDate
+    ? `<p class="meta-line architect-sign-date">Date: ${vb("{{LETTER_DATE}}")}</p>`
+    : "";
   return `<div class="architect-block">
 <p class="signer-role">${vb("{{ARCHITECT_OR_LS_ROLE}}")}</p>
 <p class="meta-line"><span class="meta-label">Name:</span> ${vb("{{ARCHITECT_LS_NAME}}")}</p>
 <p class="meta-line"><span class="meta-label">{{ARCHITECT_OR_LS_REG_LABEL}}:</span> ${vb("{{ARCHITECT_LS_REG_NO}}")}</p>
 <p class="meta-line"><span class="meta-label">Valid upto:</span> ${vb("{{ARCHITECT_LS_VALIDITY}}")}</p>
-${includeDate ? `<p>Date: ${vb("{{LETTER_DATE}}")}</p>` : ""}
+${addr}
+${dateLine}
 </div>`;
 }
 
@@ -99,10 +108,10 @@ function ownerSignerBlock({ includeDate = true } = {}) {
 ${includeDate ? `<p>Date: ${vb("{{LETTER_DATE}}")}</p>` : ""}`;
 }
 
-function architectClosingSig({ includeDate = true } = {}) {
+function architectClosingSig({ includeDate = true, includeAddress = false } = {}) {
   return `<p>For ${vb("{{CONSULTANT_FIRM}}")},</p>
 ${dscSlot("consultant")}
-${architectSignerBlock({ includeDate })}`;
+${architectSignerBlock({ includeDate, includeAddress })}`;
 }
 
 function closing(sigInner, { cc = "", yours = "Yours Faithfully,", thanking = true } = {}) {
@@ -169,13 +178,13 @@ ${bpToBlock()}
 <p>Sir,</p>
 <p class="body-indent">The construction upto plinth/column upto plinth level has been completed in Building No. ${vb("{{BUILDING_NO}}")} on/in ${plotLine()} ${divisionLine()} Road/Street ${vb("{{PROPERTY_ADDRESS}}")} Ward ${vb("{{WARD}}")} in accordance with your permission No. ${vb("{{FILE_NO}}")} dated ${vb("{{LAST_APPROVAL_NO}}")} under my supervision and in accordance with the sanctioned plan.</p>
 <p class="body-indent">Please check the completed work and permit me to proceed with the rest of the work.</p>
-${closing(sigInner)}
+${closing(sigInner, { thanking: false })}
 `;
 }
 
-function dccBody(sigInner) {
+function dccBody(sigInner, annexureNo = "16") {
   return `
-<div class="annexure">ANNEXURE 14</div>
+<div class="annexure">ANNEXURE ${annexureNo}</div>
 <div class="form-subtitle">(Regulations No.11(6)&amp; (7))</div>
 <div class="form-title">Form for Development completion certificate</div>
 ${bpToBlock()}
@@ -183,7 +192,7 @@ ${bpToBlock()}
 <p class="body-indent">I certify that the erection/re-erection or part/full development work in/on building/ part building No. ${vb("{{BUILDING_NO}}")} on/in ${plotLine()} ${divisionLine()} situated at ${vb("{{PROPERTY_ADDRESS}}")} Ward ${vb("{{WARD}}")} has been supervised by me and has been completed on according to the plans sanctioned (office communication No. ${vb("{{FILE_NO}}")} dated ${vb("{{LAST_APPROVAL_NO}}")}).</p>
 <p class="body-indent">The work has been completed to my best satisfaction the workmanship and all the materials (type and grade) have been used strictly in accordance with general and detailed specifications. No provisions of the Act or Development Control Regulations or no requisitions made, conditions prescribed or orders issued thereunder have been transgressed in the course of the work. I am enclosing three copies of the completion plans, one of which is cloth mounted. The building is fit for occupancy for which it has been erected/re-erected or altered, constructed and enlarged.</p>
 <p class="body-indent">I have to request you to arrange for the inspection and give permission for the occupation of the building.</p>
-${closing(sigInner)}
+${closing(sigInner, { thanking: false })}
 `;
 }
 
@@ -201,12 +210,12 @@ const files = {
   // Architect-pack copies (same body; Architect/L.S. closes)
   "__arch__/plinth-completion.html": wrap(
     "Intimation of Completion of Work upto Plinth Level",
-    plinthBody(architectClosingSig({ includeDate: false }))
+    plinthBody(architectClosingSig({ includeDate: true, includeAddress: true }))
   ),
 
   "__arch__/development-completion-certificate.html": wrap(
     "Development completion certificate",
-    dccBody(architectClosingSig())
+    dccBody(architectClosingSig({ includeAddress: true }), "16")
   ),
 
 
