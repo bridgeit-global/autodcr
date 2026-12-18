@@ -72,7 +72,7 @@ const architectSignerBlock = (opts = {}) => {
 <p class="meta-line">${vb("{{ARCHITECT_ADDRESS_LINE_2}}")}</p>
 <p class="meta-line">${vb("{{ARCHITECT_ADDRESS_LINE_3}}")}</p>`
     : "";
-  const dateLine = `<p class="meta-line">Date: ${vb("{{LETTER_DATE}}")}</p>`;
+  const dateLine = `<p class="meta-line architect-sign-date">Date: ${vb("{{LETTER_DATE}}")}</p>`;
   return `<div class="architect-block">
 <p class="signer-role">${vb("{{ARCHITECT_OR_LS_ROLE}}")}</p>
 <p class="meta-line"><span class="meta-label">Name:</span> ${vb("{{ARCHITECT_LS_NAME}}")}</p>

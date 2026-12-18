@@ -1669,7 +1669,7 @@ type PreviewHtmlCacheEntry = {
 };
 
 /** Bump when appointment/acceptance page layout CSS changes (invalidates in-session HTML cache). */
-const PREVIEW_HTML_LAYOUT_REV = "plinth-arch-sign-v52";
+const PREVIEW_HTML_LAYOUT_REV = "no-thanking-plinth-pac-dcc-v55";
 
 function previewHtmlCacheKey(
   catalogDocumentId: string | null | undefined,

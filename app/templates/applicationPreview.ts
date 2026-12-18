@@ -3583,6 +3583,15 @@ ${applicationLetterTypographyRootCss()}
     line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     text-align: left !important;
   }
+  .pagedjs_page_content .architect-block .architect-sign-date,
+  .pagedjs_page_content .consultant-block .architect-sign-date {
+    margin-top: 1em !important;
+  }
+  .pagedjs_page_content .letter-dense .architect-block .meta-line.architect-sign-date,
+  .pagedjs_page_content .letter-dense .consultant-block .meta-line.architect-sign-date {
+    margin-top: 1em !important;
+    margin-bottom: 0 !important;
+  }
   .pagedjs_page_content p {
     orphans: 1;
     widows: 1;
