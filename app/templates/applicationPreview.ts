@@ -1063,7 +1063,7 @@ export function mapToPdfFieldValues(
       : "",
     project_RegNo_Architect: consultantRegNo,
     /** Label for value from `coa_reg_no` (Council of Architecture registration). */
-    project_Architect_COA_Reg_No_Label: "COA Reg. No.:",
+    project_Architect_COA_Reg_No_Label: "COA Reg. No.",
     "project_Address_line1_Architect": architectAddressLine1 || undefined,
     "project_Address_line2_Architect": architectAddressLine2 || undefined,
     "project_Address_line3Architect": architectAddressLine3 || undefined,
@@ -1886,7 +1886,9 @@ function buildPagedPreviewStartScript(
           ".pagedjs_pages > .pagedjs_page:first-of-type .pagedjs_margin-bottom-left-corner-holder," +
           ".pagedjs_pages > .pagedjs_page:first-of-type .pagedjs_margin-bottom-right-corner-holder{" +
           "background:transparent!important;background-color:transparent!important;}" +
-          ".pagedjs_margin-bottom-center{padding-bottom:" + PAGE_NUM_PAD + "!important;}"
+          /* Page # in fixed clear strip under letterhead (independent of content inset). */
+          ".pagedjs_margin-bottom-center{vertical-align:bottom!important;" +
+          "padding-bottom:" + PAGE_NUM_PAD + "!important;padding-top:0!important;}"
         )
       : "";
     style.textContent =
@@ -1895,7 +1897,8 @@ function buildPagedPreviewStartScript(
       "html,body{height:auto!important;max-height:none!important;min-height:0!important;" +
       "overflow-x:hidden!important;overflow-y:auto!important;}" +
       ".pagedjs_pages{height:auto!important;max-height:none!important;min-height:0!important;}" +
-      /* Print must clip to A4 — overflow:visible + preview padding created blank pages. */
+      /* Print must clip to A4 — overflow:visible + preview padding created blank pages.
+         Keep bottom margin boxes visible so Page X of Y is not clipped from PDF. */
       "@media print{" +
       "html,body{margin:0!important;padding:0!important;height:auto!important;max-height:none!important;" +
       "overflow:hidden!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;}" +
@@ -1904,6 +1907,10 @@ function buildPagedPreviewStartScript(
       ".pagedjs_page{margin:0!important;border:none!important;border-radius:0!important;" +
       "box-shadow:none!important;overflow:hidden!important;}" +
       ".pagedjs_sheet,.pagedjs_pagebox,.pagedjs_area{overflow:hidden!important;}" +
+      ".pagedjs_margin-bottom,.pagedjs_margin-bottom-left,.pagedjs_margin-bottom-center," +
+      ".pagedjs_margin-bottom-right,.pagedjs_margin-bottom-left-corner," +
+      ".pagedjs_margin-bottom-right-corner,.pagedjs_margin-bottom-left-corner-holder," +
+      ".pagedjs_margin-bottom-right-corner-holder{overflow:visible!important;}" +
       ".pagedjs_pagebox{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;}" +
       "}";
   }
@@ -1929,6 +1936,14 @@ function buildPagedPreviewStartScript(
     });
     document.querySelectorAll(".pagedjs_sheet, .pagedjs_pagebox, .pagedjs_area").forEach(function (el) {
       el.style.setProperty("overflow", "hidden", "important");
+    });
+    document.querySelectorAll(
+      ".pagedjs_margin-bottom, .pagedjs_margin-bottom-left, .pagedjs_margin-bottom-center, " +
+      ".pagedjs_margin-bottom-right, .pagedjs_margin-bottom-left-corner, " +
+      ".pagedjs_margin-bottom-right-corner, .pagedjs_margin-bottom-left-corner-holder, " +
+      ".pagedjs_margin-bottom-right-corner-holder"
+    ).forEach(function (el) {
+      el.style.setProperty("overflow", "visible", "important");
     });
   }
   window.__stripAppPreviewChromeForPrint = stripPreviewChromeForPrint;
@@ -2048,7 +2063,7 @@ function buildPagedPreviewStartScript(
         }
         if (isFirst && LETTERHEAD_URL) {
           // Single paint on pagebox. Horizontal overscale crops left-edge dirt;
-          // height stops short so “Page X of Y” sits under the letterhead footer.
+          // height stops short so letterhead does not paint over the page-# band.
           var target =
             page.querySelector(".pagedjs_pagebox") ||
             page.querySelector(".pagedjs_sheet") ||
@@ -2376,6 +2391,11 @@ function injectPaginatedStyles(
   const previewOrigin = resolvePreviewAppOrigin();
   const isAcceptanceLetter =
     metaHtml.includes("eeb-tab-line") || metaHtml.includes("acceptance-letter-body");
+  /** True acceptance closing (not appointment letters that only share eeb-tab-line). */
+  const hasAcceptanceClosing =
+    metaHtml.includes("acceptance-closing") ||
+    metaHtml.includes("acceptance-cc-box") ||
+    metaHtml.includes("acceptance-letter-body");
   const hasLetterHeader = metaHtml.includes("letter-header");
   /* Owner → BP appointment (consultant-details + owner-signature), not consultant
      dual-signature letters (signature-table). The old sniff also matched architect
@@ -2435,7 +2455,7 @@ function injectPaginatedStyles(
       : isFormGridSheet
         ? formGridMarginTop
         : "18pt";
-  /* Bottom margin must clear letterhead footer (+ page-# strip under it).
+  /* Bottom margin must clear letterhead footer (page # uses fixed strip under image).
      Acceptance / owner letterheads often have a tall gold+address+contact band —
      never shrink below that clearance (overlapping the footer is worse than page 2).
      Authority appointments stay short (one-line footer).
@@ -2444,8 +2464,11 @@ function injectPaginatedStyles(
     ? isFormGridSheet
       ? formGridMarginBottom
       : "24pt"
-    : isAuthorityAppointmentLetter || isAcceptanceLetter
+    : isAuthorityAppointmentLetter
       ? "40pt"
+      : isAcceptanceLetter
+        ? // Clear gold footer; custom inset is capped separately for acceptance.
+          "28pt"
       : useArchitectLayout
         ? "56pt"
         : letterLayout
@@ -2454,9 +2477,10 @@ function injectPaginatedStyles(
             ? // Clear letterhead footer; do not over-reserve (orphans Valid/Date on page 2).
               "58pt"
             : "56pt";
-  /* Page # sits in the clear strip under the letterhead footer (see background-size). */
+  /* Clear strip under shortened letterhead — page # lives here (not tied to bottomPct). */
   const letterheadPageNumStrip =
     isAuthorityAppointmentLetter || useLetterheadFirstPageClearance ? "16pt" : "18pt";
+  /* Pin “Page X of Y” to physical page bottom inside that strip. */
   const bottomCenterPadding = reserveLetterheadChrome
     ? isAuthorityAppointmentLetter || useLetterheadFirstPageClearance
       ? "5pt"
@@ -2562,6 +2586,19 @@ function injectPaginatedStyles(
         margins.bottomPt = letterheadedFormFooterReservePt;
       }
     }
+    /*
+     * Acceptance: custom inset often reserves the gold footer + the empty scan
+     * band under the yellow bar (~14% ≈ 118pt). That band is not usable for
+     * body text, but over-reserve orphans the C.C. note alone on page 2 while
+     * page 1 still looks "empty" under the bar. Cap like annexures; keep enough
+     * to clear address/contact/gold (not the page-# white strip).
+     */
+    if (hasAcceptanceClosing) {
+      const acceptanceFooterCapPt = 48;
+      if (margins.bottomPt > acceptanceFooterCapPt) {
+        margins.bottomPt = acceptanceFooterCapPt;
+      }
+    }
     resolvedPageMarginTopFirst = formatPt(margins.topPt);
     resolvedPageMarginBottom = formatPt(margins.bottomPt);
     pageMarginLeft = formatPt(margins.leftPt);
@@ -2575,7 +2612,7 @@ function injectPaginatedStyles(
   const acceptanceLetterBodyPagedCss =
     metaHtml.includes("eeb-tab-line") || metaHtml.includes("acceptance-letter-body")
       ? `
-  /* Acceptance: narrative paras get first-line tab; closing / Thanking you stay flush. */
+  /* Acceptance / appointment: body + Thanking you share the same first-line tab. */
   .pagedjs_page_content .WordSection1 > p,
   .pagedjs_page_content .acceptance-letter-body .eeb-tab-line,
   .pagedjs_page_content .acceptance-closing .eeb-tab-line {
@@ -2596,22 +2633,20 @@ function injectPaginatedStyles(
     line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .eeb-tab-line.opening,
-  .pagedjs_page_content .eeb-tab-line.acceptance-body {
+  .pagedjs_page_content .eeb-tab-line.acceptance-body,
+  .pagedjs_page_content .eeb-tab-line.closing-line,
+  .pagedjs_page_content .acceptance-closing .eeb-tab-line.closing-line {
     text-indent: 0.5in !important;
-  }
-  .pagedjs_page_content .eeb-tab-line.closing-line {
-    text-indent: 0 !important;
   }
   .pagedjs_page_content .acceptance-letter-body {
     padding-left: 0 !important;
     box-sizing: border-box !important;
   }
   /* Appointment narrative body — same first-line tab as supervision/forms. */
-  .pagedjs_page_content p.opening {
+  .pagedjs_page_content p.opening,
+  .pagedjs_page_content p.closing-line,
+  .pagedjs_page_content .signature-intro.closing-line {
     text-indent: 0.5in !important;
-  }
-  .pagedjs_page_content p.closing-line {
-    text-indent: 0 !important;
   }
   .pagedjs_page_content .acceptance-sign-block,
   .pagedjs_page_content .acceptance-sign-block .signature-intro,
@@ -2629,9 +2664,29 @@ function injectPaginatedStyles(
   .pagedjs_page_content .acceptance-sign-block .signature-line,
   .pagedjs_page_content .acceptance-sign-block .architect-block,
   .pagedjs_page_content .acceptance-cc-box > p:not(.address-justify-block),
-  .pagedjs_page_content .acceptance-cc-box p.acceptance-cc-label,
+  .pagedjs_page_content .acceptance-cc-box .cc-label,
+  .pagedjs_page_content .acceptance-cc-box .cc-content,
+  .pagedjs_page_content .acceptance-cc-box .cc-content p,
   .pagedjs_page_content .acceptance-cc-box p.cc-note {
     text-align: left !important;
+  }
+  .pagedjs_page_content .acceptance-cc-box .cc-table {
+    width: 100% !important;
+    margin: 0 !important;
+    border-collapse: collapse !important;
+    table-layout: auto !important;
+  }
+  .pagedjs_page_content .acceptance-cc-box .cc-label {
+    width: 1% !important;
+    white-space: nowrap !important;
+    vertical-align: top !important;
+    font-weight: normal !important;
+    padding: 0 8px 0 0 !important;
+  }
+  .pagedjs_page_content .acceptance-cc-box .cc-content p {
+    margin: 0 !important;
+    font-weight: bold !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .acceptance-cc-box p.address-justify-block,
   .pagedjs_page_content .to-content p.address-justify-block,
@@ -2677,11 +2732,11 @@ function injectPaginatedStyles(
     margin: 0 !important;
     line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
-  /* Pocket = 60px stamp + equal air above/below (For … and Architect both clear). */
+  /* Pocket = stamp + minimal air (For … and Architect both clear); keep C.C. note on p1. */
   .pagedjs_page_content .acceptance-sign-block .dsc-stamp-slot {
-    height: 60px !important;
-    margin-top: 2px !important;
-    margin-bottom: 2px !important;
+    height: 48px !important;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
   }
   .pagedjs_page_content .acceptance-sign-block .signature-line {
     margin-top: 0 !important;
@@ -2694,11 +2749,11 @@ function injectPaginatedStyles(
   }
   .pagedjs_page_content .acceptance-cc-box,
   .pagedjs_page_content .cc-box.acceptance-cc-box {
-    margin-top: 6pt !important;
+    margin-top: 10pt !important;
     margin-bottom: 0 !important;
     padding-bottom: 0 !important;
-    page-break-inside: avoid !important;
-    break-inside: avoid !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
   }
   /* Template <style> still sets .acceptance-closing { padding-bottom: 40pt } until Storage sync. */
   .pagedjs_page_content .acceptance-closing,
@@ -2706,11 +2761,17 @@ function injectPaginatedStyles(
     padding-bottom: 0 !important;
     margin-bottom: 0 !important;
   }
+  .pagedjs_page_content .acceptance-cc-box > p,
+  .pagedjs_page_content .acceptance-cc-box .cc-content p,
   .pagedjs_page_content .acceptance-cc-box .cc-note {
-    margin-top: 4pt !important;
+    margin-top: 0 !important;
     margin-bottom: 0 !important;
-    page-break-before: avoid !important;
-    break-before: avoid !important;
+    /* Do not force break-before:avoid — that orphaned the note alone on page 2. */
+    page-break-before: auto !important;
+    break-before: auto !important;
+  }
+  .pagedjs_page_content .acceptance-cc-box .cc-note {
+    margin-top: 2pt !important;
   }
   .pagedjs_page_content .acceptance-bottom-space {
     display: none !important;
@@ -2889,6 +2950,68 @@ ${applicationLetterTypographyRootCss()}
     min-height: 0 !important;
   }
   ${
+    hasAcceptanceClosing
+      ? `
+  /*
+   * Acceptance: MUST run before Paged.js measures. Rules under
+   * .pagedjs_page_content are too late — shared p/table { break-inside:avoid-page }
+   * plus stale template padding-bottom orphan the C.C. note on page 2 while page 1
+   * still shows empty space under the letterhead gold bar (that band is not body).
+   */
+  div.WordSection1.page .acceptance-closing,
+  div.WordSection1 .acceptance-closing,
+  div.page .acceptance-closing {
+    padding-bottom: 0 !important;
+    margin-bottom: 0 !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+  }
+  div.WordSection1.page p,
+  div.WordSection1.page table,
+  div.WordSection1.page tr,
+  div.WordSection1.page td,
+  div.WordSection1 .acceptance-sign-block,
+  div.WordSection1 .acceptance-cc-box,
+  div.WordSection1 .architect-block,
+  div.WordSection1 .dsc-stamp-slot,
+  div.WordSection1 .label-value-table,
+  div.WordSection1 .label-value-table tr,
+  div.WordSection1 .label-value-table td {
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+    break-before: auto !important;
+    page-break-before: auto !important;
+  }
+  div.WordSection1 .acceptance-cc-box,
+  div.WordSection1 .cc-box.acceptance-cc-box {
+    margin-top: 10pt !important;
+    margin-bottom: 0 !important;
+    padding-bottom: 0 !important;
+  }
+  div.WordSection1 .acceptance-cc-box > p,
+  div.WordSection1 .acceptance-cc-box .cc-note {
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+    page-break-before: auto !important;
+    break-before: auto !important;
+  }
+  div.WordSection1 .acceptance-sign-block .dsc-stamp-slot,
+  div.WordSection1 .dsc-stamp-slot--consultant {
+    height: 48px !important;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+  }
+  div.WordSection1 .letter-header {
+    margin-bottom: 4px !important;
+  }
+  div.WordSection1 .eeb-tab-line,
+  div.WordSection1 .acceptance-letter-body .eeb-tab-line {
+    margin-bottom: 2px !important;
+  }
+  `
+      : ""
+  }
+  ${
     letterLayout
       ? ""
       : `
@@ -2955,9 +3078,10 @@ ${applicationLetterTypographyRootCss()}
       font-family: 'Carlito', 'Calibri', 'Helvetica', sans-serif;
       font-size: var(--application-letter-note-font-size);
       color: rgb(100, 100, 100);
+      /* Fixed clear strip under letterhead — independent of content-area inset. */
       vertical-align: bottom;
-      /* Small inset: page # sits under the letterhead footer in the reserved strip. */
       padding-bottom: ${bottomCenterPadding};
+      padding-top: 0;
     }
   }
   @page :first {
@@ -2973,6 +3097,7 @@ ${applicationLetterTypographyRootCss()}
       color: rgb(100, 100, 100);
       vertical-align: bottom;
       padding-bottom: ${bottomCenterPadding};
+      padding-top: 0;
     }
   }
   @page WordSection1:first {
@@ -3451,7 +3576,9 @@ ${applicationLetterTypographyRootCss()}
     line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   .pagedjs_page_content .meta-table .value-bold,
-  .pagedjs_page_content .field-value .value-bold {
+  .pagedjs_page_content .field-value .value-bold,
+  .pagedjs_page_content .pac-subject .value-bold,
+  .pagedjs_page_content .value-bold {
     font-weight: bold !important;
   }
   /* Static column headers stay regular; filled tokens keep .value-bold. */
@@ -3574,6 +3701,11 @@ ${applicationLetterTypographyRootCss()}
     line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     text-align: left !important;
   }
+  .pagedjs_page_content .closing > p.closing-line,
+  .pagedjs_page_content .signature-table .signature-intro.closing-line,
+  .pagedjs_page_content p.signature-intro.closing-line {
+    text-indent: 0.5in !important;
+  }
   .pagedjs_page_content .sig {
     margin-top: 0 !important;
   }
@@ -3597,9 +3729,62 @@ ${applicationLetterTypographyRootCss()}
     line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     text-align: left !important;
   }
+  .pagedjs_page_content .architect-block .label-value-table.signer-details,
+  .pagedjs_page_content .consultant-block .label-value-table.signer-details {
+    margin: 0 !important;
+    width: auto !important;
+    max-width: 100% !important;
+    table-layout: auto !important;
+    border-collapse: collapse !important;
+  }
+  .pagedjs_page_content .architect-block .signer-details td,
+  .pagedjs_page_content .consultant-block .signer-details td {
+    padding: 0 !important;
+    line-height: 1.2 !important;
+    vertical-align: top !important;
+  }
+  .pagedjs_page_content .architect-block .signer-details tr.architect-sign-date td,
+  .pagedjs_page_content .consultant-block .signer-details tr.architect-sign-date td {
+    padding-top: 1em !important;
+  }
+  .pagedjs_page_content .architect-block .signer-details .field-label,
+  .pagedjs_page_content .consultant-block .signer-details .field-label {
+    width: 1% !important;
+    white-space: nowrap !important;
+    text-align: left !important;
+    padding: 0 4px 0 0 !important;
+  }
+  .pagedjs_page_content .architect-block .signer-details .field-colon,
+  .pagedjs_page_content .consultant-block .signer-details .field-colon {
+    width: 1% !important;
+    text-align: left !important;
+    padding: 0 4px 0 0 !important;
+  }
+  .pagedjs_page_content .architect-block .signer-details .field-value,
+  .pagedjs_page_content .consultant-block .signer-details .field-value {
+    width: auto !important;
+    text-align: left !important;
+    text-align-last: left !important;
+    text-justify: auto !important;
+    padding: 0 !important;
+  }
+  .pagedjs_page_content .architect-block .signer-details .field-value .value-bold,
+  .pagedjs_page_content .consultant-block .signer-details .field-value .value-bold {
+    font-weight: bold !important;
+  }
   .pagedjs_page_content .architect-block .architect-sign-date,
   .pagedjs_page_content .consultant-block .architect-sign-date {
     margin-top: 1em !important;
+  }
+  .pagedjs_page_content .architect-block .signer-details .signer-role,
+  .pagedjs_page_content .consultant-block .signer-details .signer-role {
+    font-weight: bold !important;
+    line-height: 1.2 !important;
+    margin: 0 !important;
+  }
+  .pagedjs_page_content .architect-block .signer-details .field-value br,
+  .pagedjs_page_content .consultant-block .signer-details .field-value br {
+    line-height: 1.2 !important;
   }
   .pagedjs_page_content .letter-dense .architect-block .meta-line.architect-sign-date,
   .pagedjs_page_content .letter-dense .consultant-block .meta-line.architect-sign-date {
@@ -3831,11 +4016,13 @@ ${applicationLetterTypographyRootCss()}
     box-sizing: border-box !important;
     text-align: center !important;
     overflow: visible !important;
-    /* Pin into the clear strip under the letterhead footer. */
+    /* Physical page bottom — clear strip under letterhead (ignores bottomPct height). */
     padding-bottom: ${bottomCenterPadding} !important;
+    padding-top: 0 !important;
   }
 
-  /* Print/PDF: clip to A4; preview gap/padding must not create blank spill pages. */
+  /* Print/PDF: clip to A4; preview gap/padding must not create blank spill pages.
+     Bottom margin boxes stay visible so Page X of Y survives Chromium PDF. */
   @media print {
     html, body {
       background: #ffffff !important;
@@ -3868,6 +4055,16 @@ ${applicationLetterTypographyRootCss()}
     .pagedjs_pagebox,
     .pagedjs_area {
       overflow: hidden !important;
+    }
+    .pagedjs_margin-bottom,
+    .pagedjs_margin-bottom-left,
+    .pagedjs_margin-bottom-center,
+    .pagedjs_margin-bottom-right,
+    .pagedjs_margin-bottom-left-corner,
+    .pagedjs_margin-bottom-right-corner,
+    .pagedjs_margin-bottom-left-corner-holder,
+    .pagedjs_margin-bottom-right-corner-holder {
+      overflow: visible !important;
     }
     .pagedjs_pagebox {
       -webkit-print-color-adjust: exact !important;

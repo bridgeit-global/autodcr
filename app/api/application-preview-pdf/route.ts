@@ -373,7 +373,10 @@ async function htmlToPdfBuffer(
       });
 
       const headHtml = headPieces.join("");
-      return `<!DOCTYPE html><html><head><meta charset="utf-8">${headHtml}</head><body style="margin:0;padding:0;background:#ffffff">${pagesRoot.outerHTML}</body></html>`;
+      const pageTotal =
+        document.documentElement.getAttribute("data-app-page-total") ||
+        String(document.querySelectorAll(".pagedjs_page").length);
+      return `<!DOCTYPE html><html data-app-page-total="${pageTotal}"><head><meta charset="utf-8">${headHtml}</head><body style="margin:0;padding:0;background:#ffffff">${pagesRoot.outerHTML}</body></html>`;
     });
 
     if (slimHtml) {
@@ -430,6 +433,42 @@ async function htmlToPdfBuffer(
           node.style.setProperty("overflow", "hidden", "important");
         }
       });
+    /* Page # lives in bottom margin boxes — do not clip them (overflow:hidden on
+       pagebox/area was dropping “Page X of Y” from Chromium PDF). */
+    document
+      .querySelectorAll(
+        [
+          ".pagedjs_margin-bottom",
+          ".pagedjs_margin-bottom-left",
+          ".pagedjs_margin-bottom-center",
+          ".pagedjs_margin-bottom-right",
+          ".pagedjs_margin-bottom-left-corner",
+          ".pagedjs_margin-bottom-right-corner",
+          ".pagedjs_margin-bottom-left-corner-holder",
+          ".pagedjs_margin-bottom-right-corner-holder",
+        ].join(", ")
+      )
+      .forEach((node) => {
+        if (node instanceof HTMLElement) {
+          node.style.setProperty("overflow", "visible", "important");
+        }
+      });
+    /* Slim reload drops CONDITIONAL_APPLICATION_PAGE_NUMBERS_FN — re-show when Y > 1. */
+    const pageCount = document.querySelectorAll(".pagedjs_page").length;
+    const attrTotal = Number(
+      document.documentElement.getAttribute("data-app-page-total") || "0"
+    );
+    const total = Math.max(pageCount, attrTotal);
+    document.documentElement.setAttribute("data-app-page-total", String(total));
+    const hide = total <= 1;
+    document.querySelectorAll(".pagedjs_margin-bottom-center").forEach((box) => {
+      if (!(box instanceof HTMLElement)) return;
+      if (hide) {
+        box.style.setProperty("display", "none", "important");
+      } else {
+        box.style.removeProperty("display");
+      }
+    });
   });
   await waitFontsAndRasterSettle(page);
   await waitCssBackgroundImagesLoaded(page);

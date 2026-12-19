@@ -39,10 +39,12 @@ p{margin:0;line-height:1.5;text-align:justify;text-justify:inter-word;text-align
 .meta-table,.label-value-table{border-collapse:collapse;width:100%;table-layout:auto;margin:0 0 1px}
 .subject-reference-table{border-collapse:collapse;width:100%;table-layout:fixed;margin:0 0 1px}
 .meta-table td,.subject-reference-table td,.label-value-table td{padding:0.15em 0;vertical-align:top;line-height:1.5;font-size:10pt}
+.label-value-table.signer-details td{padding:0;line-height:1.2}
 .meta-table .lbl,.label-value-table .field-label{width:1%;white-space:nowrap;padding-right:6px;font-weight:normal;font-size:10pt;text-align:right}
 .keys-left .field-label{text-align:left}
 .subject-reference-table .sr-label{width:var(--letter-lead-col);min-width:var(--letter-lead-col);max-width:var(--letter-lead-col);white-space:nowrap;padding-right:0;font-weight:normal;font-size:10pt;text-align:left;box-sizing:border-box}
 .meta-table .meta-colon,.label-value-table .field-colon{width:10px;text-align:center;font-weight:normal;white-space:nowrap;padding:0.15em 4px}
+.label-value-table.signer-details .field-colon{padding:0 4px 0 0;text-align:left}
 .meta-table td:last-child,.subject-reference-table .sr-value,.label-value-table .field-value{text-align:left;word-break:break-word;overflow-wrap:anywhere}
 /* No break-inside/before:avoid — Paged.js drops annexure body under letterhead margins. */
 .closing{margin-top:0}
@@ -79,22 +81,37 @@ function dscSlot(role = "consultant") {
   return `<div class="${cls}" aria-hidden="true"></div>`;
 }
 
+function signerRow(label, valueHtml, { trClass = "", colon = ":" } = {}) {
+  const cls = trClass ? ` class="${trClass}"` : "";
+  return `<tr${cls}><td class="field-label">${label}</td><td class="field-colon">${colon}</td><td class="field-value">${valueHtml}</td></tr>`;
+}
+
 function architectSignerBlock({ includeDate = true, includeAddress = false } = {}) {
   const addr = includeAddress
-    ? `<p class="meta-line"><span class="meta-label">Address:</span> ${vb("{{ARCHITECT_ADDRESS_LINE_1}}")}</p>
-<p class="meta-line">${vb("{{ARCHITECT_ADDRESS_LINE_2}}")}</p>
-<p class="meta-line">${vb("{{ARCHITECT_ADDRESS_LINE_3}}")}</p>`
+    ? signerRow(
+        "Address",
+        `${vb("{{ARCHITECT_ADDRESS_LINE_1}}")}<br>${vb("{{ARCHITECT_ADDRESS_LINE_2}}")}<br>${vb("{{ARCHITECT_ADDRESS_LINE_3}}")}`
+      )
     : "";
-  const dateLine = includeDate
-    ? `<p class="meta-line architect-sign-date">Date: ${vb("{{LETTER_DATE}}")}</p>`
+  const dateRow = includeDate
+    ? signerRow("Date", vb("{{LETTER_DATE}}"), { trClass: "architect-sign-date" })
     : "";
+  // Role sits in the value column so it lines up with Name / Entity Name values.
+  const roleRow = signerRow(
+    "",
+    `<span class="signer-role">${vb("{{ARCHITECT_OR_LS_ROLE}}")}</span>`,
+    { trClass: "signer-role-row", colon: "" }
+  );
   return `<div class="architect-block">
-<p class="signer-role">${vb("{{ARCHITECT_OR_LS_ROLE}}")}</p>
-<p class="meta-line"><span class="meta-label">Name:</span> ${vb("{{ARCHITECT_LS_NAME}}")}</p>
-<p class="meta-line"><span class="meta-label">{{ARCHITECT_OR_LS_REG_LABEL}}:</span> ${vb("{{ARCHITECT_LS_REG_NO}}")}</p>
-<p class="meta-line"><span class="meta-label">Valid upto:</span> ${vb("{{ARCHITECT_LS_VALIDITY}}")}</p>
+<table class="label-value-table signer-details">
+${roleRow}
+${signerRow("Name", vb("{{ARCHITECT_LS_NAME}}"))}
+${signerRow("Entity Name", vb("{{CONSULTANT_FIRM}}"))}
+${signerRow("{{ARCHITECT_OR_LS_REG_LABEL}}", vb("{{ARCHITECT_LS_REG_NO}}"))}
+${signerRow("Valid upto", vb("{{ARCHITECT_LS_VALIDITY}}"))}
 ${addr}
-${dateLine}
+${dateRow}
+</table>
 </div>`;
 }
 
@@ -116,8 +133,8 @@ ${architectSignerBlock({ includeDate, includeAddress })}`;
 
 function closing(sigInner, { cc = "", yours = "Yours Faithfully,", thanking = true } = {}) {
   return `<div class="closing">
-${thanking ? `<p>Thanking you,</p>` : ""}
-<p>${yours}</p>
+${thanking ? `<p class="closing-line">Thanking you,</p>` : ""}
+<p class="closing-line">${yours}</p>
 <div class="sig">
 ${sigInner}
 </div>
@@ -178,7 +195,7 @@ ${bpToBlock()}
 <p>Sir,</p>
 <p class="body-indent">The construction upto plinth/column upto plinth level has been completed in Building No. ${vb("{{BUILDING_NO}}")} on/in ${plotLine()} ${divisionLine()} Road/Street ${vb("{{PROPERTY_ADDRESS}}")} Ward ${vb("{{WARD}}")} in accordance with your permission No. ${vb("{{FILE_NO}}")} dated ${vb("{{LAST_APPROVAL_NO}}")} under my supervision and in accordance with the sanctioned plan.</p>
 <p class="body-indent">Please check the completed work and permit me to proceed with the rest of the work.</p>
-${closing(sigInner, { thanking: false })}
+${closing(sigInner, { thanking: true })}
 `;
 }
 
@@ -192,7 +209,7 @@ ${bpToBlock()}
 <p class="body-indent">I certify that the erection/re-erection or part/full development work in/on building/ part building No. ${vb("{{BUILDING_NO}}")} on/in ${plotLine()} ${divisionLine()} situated at ${vb("{{PROPERTY_ADDRESS}}")} Ward ${vb("{{WARD}}")} has been supervised by me and has been completed on according to the plans sanctioned (office communication No. ${vb("{{FILE_NO}}")} dated ${vb("{{LAST_APPROVAL_NO}}")}).</p>
 <p class="body-indent">The work has been completed to my best satisfaction the workmanship and all the materials (type and grade) have been used strictly in accordance with general and detailed specifications. No provisions of the Act or Development Control Regulations or no requisitions made, conditions prescribed or orders issued thereunder have been transgressed in the course of the work. I am enclosing three copies of the completion plans, one of which is cloth mounted. The building is fit for occupancy for which it has been erected/re-erected or altered, constructed and enlarged.</p>
 <p class="body-indent">I have to request you to arrange for the inspection and give permission for the occupation of the building.</p>
-${closing(sigInner, { thanking: false })}
+${closing(sigInner, { thanking: true })}
 `;
 }
 
