@@ -350,27 +350,24 @@
     hyphens: none;
   }
   
-  /* Appointment closing lines — same left edge as signature block. */
+  /* Appointment / form closing lines — same first-line tab as body narrative. */
   p.closing-line {
     margin-left: 0;
-    text-indent: 0;
+    text-indent: 0.5in;
   }
 
-  /* Acceptance narrative body — first-line tab; Thanking you / closing stay flush. */
+  /* Acceptance narrative + Thanking you — same first-line tab. */
   .WordSection1 .eeb-tab-line.opening,
   .acceptance-letter-body .eeb-tab-line.opening,
   .eeb-tab-line.opening,
   .WordSection1 .eeb-tab-line.acceptance-body,
   .acceptance-letter-body .eeb-tab-line.acceptance-body,
-  .eeb-tab-line.acceptance-body {
-    text-indent: 0.5in !important;
-    margin-left: 0 !important;
-    padding-left: 0 !important;
-  }
+  .eeb-tab-line.acceptance-body,
   .WordSection1 .eeb-tab-line.closing-line,
   .acceptance-letter-body .eeb-tab-line.closing-line,
-  .eeb-tab-line.closing-line {
-    text-indent: 0 !important;
+  .eeb-tab-line.closing-line,
+  .acceptance-closing .eeb-tab-line.closing-line {
+    text-indent: 0.5in !important;
     margin-left: 0 !important;
     padding-left: 0 !important;
   }
@@ -390,6 +387,10 @@
     margin: 0;
     line-height: 1.15;
   }
+
+  .signature-intro.closing-line {
+    text-indent: 0.5in;
+  }
   
   .signature-company {
     margin: 0 0 4px;
@@ -408,11 +409,75 @@
     line-height: 1.2;
   }
   
-  .architect-block {
+  .architect-block,
+  .consultant-block {
     margin-top: 0;
     margin-left: 0;
     width: 100%;
     page-break-inside: auto;
+  }
+
+  /* Signer Name / Reg / Address — shrink-wrap so left keys sit next to aligned values. */
+  .architect-block .label-value-table.signer-details,
+  .consultant-block .label-value-table.signer-details {
+    margin: 0;
+    width: auto;
+    max-width: 100%;
+    table-layout: auto;
+    border-collapse: collapse;
+  }
+
+  .architect-block .signer-details td,
+  .consultant-block .signer-details td {
+    padding: 0;
+    line-height: 1.2;
+    vertical-align: top;
+  }
+
+  .architect-block .signer-details tr.architect-sign-date td,
+  .consultant-block .signer-details tr.architect-sign-date td {
+    padding-top: 1em;
+  }
+
+  .architect-block .signer-details .field-label,
+  .consultant-block .signer-details .field-label {
+    width: 1%;
+    white-space: nowrap;
+    text-align: left;
+    font-weight: normal;
+    padding: 0 4px 0 0;
+    vertical-align: top;
+  }
+
+  .architect-block .signer-details .field-colon,
+  .consultant-block .signer-details .field-colon {
+    width: 1%;
+    text-align: left;
+    vertical-align: top;
+    white-space: nowrap;
+    padding: 0 4px 0 0;
+  }
+
+  .architect-block .signer-details .field-value,
+  .consultant-block .signer-details .field-value {
+    width: auto;
+    text-align: left;
+    text-align-last: left;
+    text-justify: auto;
+    vertical-align: top;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    padding: 0;
+  }
+
+  .architect-block .meta-line.architect-sign-date,
+  .consultant-block .meta-line.architect-sign-date {
+    margin-top: 1em;
+  }
+
+  .architect-block .signer-details .signer-role,
+  .consultant-block .signer-details .signer-role {
+    font-weight: bold;
   }
   
   .meta-line {
@@ -426,7 +491,12 @@
   
   .cc-box {
     margin-top: 20px;
-    page-break-inside: avoid;
+    page-break-inside: auto;
+  }
+
+  .cc-box.acceptance-cc-box {
+    page-break-inside: auto;
+    break-inside: auto;
   }
 
   /* C.C. to: | content — shrink-wrap label so it never overflows into the value. */

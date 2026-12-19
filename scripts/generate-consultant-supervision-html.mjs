@@ -66,24 +66,39 @@ const CSS_DENSE = buildCss(CSS_LH_DENSE);
 
 const vb = (t) => `<span class="value-bold">${t}</span>`;
 const dscSlot = () => `<div class="dsc-stamp-slot" aria-hidden="true"></div>`;
+const signerRow = (label, valueHtml, { trClass = "", colon = ":" } = {}) => {
+  const cls = trClass ? ` class="${trClass}"` : "";
+  return `<tr${cls}><td class="field-label">${label}</td><td class="field-colon">${colon}</td><td class="field-value">${valueHtml}</td></tr>`;
+};
 const architectSignerBlock = (opts = {}) => {
   const addr = opts.includeAddress
-    ? `<p class="meta-line"><span class="meta-label">Address:</span> ${vb("{{ARCHITECT_ADDRESS_LINE_1}}")}</p>
-<p class="meta-line">${vb("{{ARCHITECT_ADDRESS_LINE_2}}")}</p>
-<p class="meta-line">${vb("{{ARCHITECT_ADDRESS_LINE_3}}")}</p>`
+    ? signerRow(
+        "Address",
+        `${vb("{{ARCHITECT_ADDRESS_LINE_1}}")}<br>${vb("{{ARCHITECT_ADDRESS_LINE_2}}")}<br>${vb("{{ARCHITECT_ADDRESS_LINE_3}}")}`
+      )
     : "";
-  const dateLine = `<p class="meta-line architect-sign-date">Date: ${vb("{{LETTER_DATE}}")}</p>`;
+  const dateRow = signerRow("Date", vb("{{LETTER_DATE}}"), {
+    trClass: "architect-sign-date",
+  });
+  const roleRow = signerRow(
+    "",
+    `<span class="signer-role">${vb("{{ARCHITECT_OR_LS_ROLE}}")}</span>`,
+    { trClass: "signer-role-row", colon: "" }
+  );
   return `<div class="architect-block">
-<p class="signer-role">${vb("{{ARCHITECT_OR_LS_ROLE}}")}</p>
-<p class="meta-line"><span class="meta-label">Name:</span> ${vb("{{ARCHITECT_LS_NAME}}")}</p>
-<p class="meta-line"><span class="meta-label">{{ARCHITECT_OR_LS_REG_LABEL}}:</span> ${vb("{{ARCHITECT_LS_REG_NO}}")}</p>
-<p class="meta-line"><span class="meta-label">Valid upto:</span> ${vb("{{ARCHITECT_LS_VALIDITY}}")}</p>
+<table class="label-value-table signer-details">
+${roleRow}
+${signerRow("Name", vb("{{ARCHITECT_LS_NAME}}"))}
+${signerRow("Entity Name", vb("{{CONSULTANT_FIRM}}"))}
+${signerRow("{{ARCHITECT_OR_LS_REG_LABEL}}", vb("{{ARCHITECT_LS_REG_NO}}"))}
+${signerRow("Valid upto", vb("{{ARCHITECT_LS_VALIDITY}}"))}
 ${addr}
-${dateLine}
+${dateRow}
+</table>
 </div>`;
 };
 const architectFirmSignClosing = (opts = {}) => `<div class="closing">
-<p>Yours Faithfully,</p>
+<p class="closing-line">Yours Faithfully,</p>
 <div class="sig">
 <p>For ${vb("{{CONSULTANT_FIRM}}")},</p>
 <div class="dsc-stamp-slot dsc-stamp-slot--consultant" aria-hidden="true"></div>
@@ -91,11 +106,14 @@ ${architectSignerBlock(opts)}
 </div>
 </div>`;
 const consultantSignerBlock = (roleLabel, nameToken) => `<div class="consultant-block">
-<p class="signer-role">${roleLabel}</p>
-<p class="meta-line"><span class="meta-label">Name:</span> ${vb(nameToken)}</p>
-<p class="meta-line"><span class="meta-label">Reg. No.:</span> ${vb("{{REG_NO}}")}</p>
-<p class="meta-line"><span class="meta-label">Valid upto:</span> ${vb("{{VALIDITY}}")}</p>
-<p>Date: ${vb("{{LETTER_DATE}}")}</p>
+<table class="label-value-table signer-details">
+${signerRow("", `<span class="signer-role">${roleLabel}</span>`, { trClass: "signer-role-row", colon: "" })}
+${signerRow("Name", vb(nameToken))}
+${signerRow("Entity Name", vb("{{CONSULTANT_FIRM}}"))}
+${signerRow("Reg. No.", vb("{{REG_NO}}"))}
+${signerRow("Valid upto", vb("{{VALIDITY}}"))}
+${signerRow("Date", vb("{{LETTER_DATE}}"), { trClass: "architect-sign-date" })}
+</table>
 </div>`;
 const closing = (sigInner, cc) => `<div class="closing">
 <div class="sig">
@@ -130,6 +148,7 @@ ${metaRow("Plot No./ C.S. No./ C.T.S. No. / F.P No.", `${vb("{{PLOT_NO}}")} / ${
 ${metaRow("Division/ Village/ T.P. Scheme No.", `${vb("{{DIVISION}}")} / ${vb("{{VILLAGE}}")} / ${vb("{{TPS_NO}}")}`)}
 ${metaRow("Ward", vb("{{WARD}}"))}
 ${metaRow("Name of Owner", vb("{{CLIENT_NAME}}"))}
+${metaRow("Reference", vb(`Building Proposal File No. {{FILE_NO}}`))}
 </table>`;
 const subjectReference = (subjectHtml, refHtml) => `<table class="subject-reference-table">
 <tr><td class="sr-label">Subject:</td><td class="sr-value">${subjectHtml}</td></tr>
@@ -282,7 +301,7 @@ ${subjectReference(vb("Acceptance of Supervision"), `Proposal File No. ${vb("{{F
 ${metaTable()}
 <p class="body-indent">will be carried out under my supervision. All the materials (type and grade) and the workmanship of the work will generally tally with the general specifications submitted along with the plans and the work will be carried out according to the sanctioned plans. I shall be responsible for the execution of the work in all respects.</p>
 <p class="body-indent">This is for your information &amp; record please.</p>
-<p class="body-indent">Thanking you,</p>
+<p class="closing-line">Thanking you,</p>
 ${closing(
   `${dscSlot()}
 ${architectSignerBlock()}`,
@@ -310,7 +329,7 @@ ${subjectReference(vb("Acceptance of Supervision"), `Proposal File No. ${vb("{{F
 ${metaTable()}
 <p class="body-indent">will be carried out under my supervision. All the materials (type and grade) and the workmanship of the work will generally tally with the general specifications submitted along with the plans and the work will be carried out according to the sanctioned plans. I shall be responsible for the execution of the work in all respects.</p>
 <p class="body-indent">This is for your information &amp; record please.</p>
-<p class="body-indent">Thanking you,</p>
+<p class="closing-line">Thanking you,</p>
 ${closing(
   `${dscSlot()}
 ${consultantSignerBlock(r.title, r.nameToken)}`,
@@ -332,9 +351,8 @@ function plotAreaCertificateBody() {
 <div class="form-title">PLOT AREA CERTIFICATE</div>
 <p class="pac-date">Date: ${vb("{{LETTER_DATE}}")}</p>
 ${bpToBlock()}
-<p class="pac-subject">Subject: Proposed development on plot</p>
+<p class="pac-subject">Subject: ${vb("Proposed development on plot")}</p>
 ${plotAreaMetaTable()}
-<p class="pac-reference">Reference: Building Proposal File No. ${vb("{{FILE_NO}}")}</p>
 <p>Sir,</p>
 <p class="body-indent">I have submitted a proposal on behalf of my/our client ${vb("{{CLIENT_HONORIFIC}}")} ${vb("{{CLIENT_NAME}}")} for the proposed development on the above referred plot. The area of the plot is ${vb("{{PLOT_AREA}}")} sq. m as per the P.R. Cards obtained from city Survey office dated ${vb("{{DATE_OF_PRC}}")}. In order to verify the plot area, I/We have carried out the survey of the said plot through our staff to ascertain correctness of the area mentioned in the Property Register Card. The said survey has been carried out on the basis of the boundaries of the plot shown by the Owner/Client. The said area as per the survey now works out to ${vb("{{PLOT_AREA}}")} sq. m and F.S.I. is claimed for the plot area ${vb("{{PLOT_AREA}}")} sq. m</p>
 ${closing(
@@ -376,7 +394,7 @@ function noticeStartOfWorkBody(r) {
     ? vb("{{ARCHITECT_ADDRESS_LINE_3}}")
     : vb("{{CONSULTANT_ADDRESS_LINE3}}");
   const legacyNoticeClosing = `<div class="closing">
-<p>Yours faithfully,</p>
+<p class="closing-line">Yours faithfully,</p>
 <div class="sig">
 <div class="dsc-stamp-slot dsc-stamp-slot--consultant" aria-hidden="true"></div>
 <p>Name of the ${roleLabel}: ${nameTok}</p>
