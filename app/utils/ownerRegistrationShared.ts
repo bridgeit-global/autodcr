@@ -190,6 +190,7 @@ export function isOwnerDocumentsSectionComplete(
 export type PartialOwnerPayload = {
   entityType: string;
   entityName?: string;
+  salutation: string;
   firstName: string;
   middleName?: string;
   lastName: string;
@@ -374,6 +375,8 @@ export function ownerMetadataToFormFields(
     entityType: String(meta.entity_type || ""),
     entityName: String(meta.entity_name || ""),
     firstName: String(meta.first_name || ""),
+    salutation: String(meta.salutation || ""),
+    firstName: String(meta.first_name || ""),
     middleName: String(meta.middle_name || ""),
     lastName: String(meta.last_name || ""),
     email: String(meta.email || ""),
@@ -411,7 +414,7 @@ export const PARTIAL_OWNER_LOCKED_FIELDS = new Set([
   "entityType",
   "entitySigner",
   "entityName",
-  "firstName",
+  "salutation",
   "middleName",
   "lastName",
   "email",

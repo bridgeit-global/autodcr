@@ -203,6 +203,7 @@ export function composeAddressLines(
 
 export type PartialConsultantPayload = {
   consultantType: string;
+  salutation: string;
   firstName: string;
   middleName?: string;
   lastName: string;
@@ -344,6 +345,8 @@ export function metadataToFormFields(
   return {
     consultantType: String(meta.consultant_type || ""),
     firstName: String(meta.first_name || ""),
+    salutation: String(meta.salutation || ""),
+    firstName: String(meta.first_name || ""),
     middleName: String(meta.middle_name || ""),
     lastName: String(meta.last_name || ""),
     entityName: String(meta.entity_name || ""),
@@ -400,7 +403,7 @@ export function getPrimaryRegNoFromPayload(
 /** Form fields locked when completing a partial (incomplete) registration. */
 export const PARTIAL_PROFILE_LOCKED_FIELDS = new Set([
   "consultantType",
-  "firstName",
+  "salutation",
   "middleName",
   "lastName",
   "email",

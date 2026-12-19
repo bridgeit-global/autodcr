@@ -24,6 +24,7 @@ function mapOwnerDirectoryRow(row: Record<string, unknown>): OwnerApplicantMeta 
       ? (row.user_metadata as Record<string, unknown>)
       : {};
   return {
+    salutation: pickText(row.salutation, userMeta.salutation),
     first_name: pickText(row.first_name, userMeta.first_name),
     middle_name: pickText(row.middle_name, userMeta.middle_name),
     last_name: pickText(row.last_name, userMeta.last_name),

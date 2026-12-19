@@ -20,6 +20,7 @@ type AddressFields = {
   first_name: string;
   middle_name: string;
   last_name: string;
+  salutation: string;
 };
 
 function pickText(...values: Array<unknown>): string {

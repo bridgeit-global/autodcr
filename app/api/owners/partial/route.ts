@@ -23,6 +23,7 @@ import {
   isValidEntitySignerForType,
   ownerRequiresEntitySignerPicker,
 } from "@/app/utils/applicantRecordFields";
+import { normalizeSalutation } from "@/app/utils/personSalutation";
 import {
   getSupabasePublicAnonKey,
   getSupabasePublicUrl,
@@ -212,6 +213,13 @@ export async function POST(request: NextRequest) {
     const entityName = isIndividualType(entityType)
       ? ""
       : requiredString(body.entityName, "Entity name");
+    const salutation = normalizeSalutation(body.salutation);
+    if (!salutation) {
+      return NextResponse.json(
+        { error: "Select Salutation (Mr. or Mrs.)" },
+        { status: 400 }
+      );
+    }
     const firstName = requiredString(body.firstName, "First name");
     const lastName = requiredString(body.lastName, "Last name");
     const email = requiredString(body.email, "Email").toLowerCase();
@@ -252,6 +260,7 @@ export async function POST(request: NextRequest) {
     const payload: PartialOwnerPayload = {
       entityType,
       entityName,
+      salutation,
       firstName,
       middleName: String(body.middleName || "").trim(),
       lastName,

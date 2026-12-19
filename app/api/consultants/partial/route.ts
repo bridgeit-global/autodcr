@@ -23,6 +23,7 @@ import {
   getSupabasePublicUrl,
 } from "@/app/utils/supabaseEnv";
 import { parseLetterheadContentInset } from "@/app/utils/letterheadContentInset";
+import { normalizeSalutation } from "@/app/utils/personSalutation";
 
 const CONSULTANT_CERTIFICATE_STORAGE_BY_TYPE: Record<string, string> = {
   Architect: "coa_certificate",

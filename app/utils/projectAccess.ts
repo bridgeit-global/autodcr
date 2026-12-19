@@ -175,6 +175,7 @@ export type OwnerValidationResult =
   | { ok: false; message: string };
 
 export type SessionUserMeta = UserMetadataLike & {
+  salutation?: string;
   first_name?: string;
   middle_name?: string;
   last_name?: string;

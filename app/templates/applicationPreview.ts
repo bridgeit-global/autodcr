@@ -41,6 +41,10 @@ import {
 } from "@/app/utils/applicationLetterTypography";
 import { getProjectBaseTitle } from "@/app/utils/projectTitleProposal";
 import {
+  clientHonorificFromApplicant,
+  normalizeSalutation,
+} from "@/app/utils/personSalutation";
+import {
   formatPt,
   insetToPageMarginsPt,
   parseLetterheadContentInset,
@@ -94,6 +98,8 @@ export type ApplicationPreviewSource = {
   consultantCompanyName?: string | null;
   clientCompanyName?: string | null;
   clientName?: string | null;
+  /** Owner `user_metadata.salutation` (Mr./Mrs.) when roster row omits it. */
+  clientSalutation?: string | null;
   clientCompanyDesignation?: string | null;
   /** Resolved print label under owner DSC (from `entity_signer` or entity-type fallback). */
   clientSignatoryDesignation?: string | null;
@@ -3544,6 +3550,14 @@ ${applicationLetterTypographyRootCss()}
     text-align-last: right !important;
     text-justify: auto !important;
   }
+  .pagedjs_page_content p.pac-reference,
+  .pagedjs_page_content main.page > p.pac-reference,
+  .pagedjs_page_content main.page.letter-dense > p.pac-reference {
+    margin-top: 12px !important;
+    padding-top: 0 !important;
+    border-top: none !important;
+    text-align: center !important;
+  }
   .pagedjs_page_content .body-indent {
     text-indent: 0.5in !important;
     text-align: justify !important;
@@ -4147,12 +4161,27 @@ function keepOwnerPersonNameOnPreviewFields(
   const ownerApplicant = applicants.find((applicant) =>
     isOwnerApplicantType(applicant.applicantType || applicant.applicant_type || "")
   );
-  const person = personNameFromApplicantRecord(
-    ownerApplicant as Record<string, unknown> | undefined
-  );
+  const ownerRow: Record<string, unknown> = {
+    ...((ownerApplicant as Record<string, unknown> | undefined) || {}),
+  };
+  const salFromRoster = normalizeSalutation(ownerRow.salutation);
+  const salFromMeta = normalizeSalutation(source?.clientSalutation);
+  if (!salFromRoster && salFromMeta) {
+    ownerRow.salutation = salFromMeta;
+  }
+  if (
+    !String(ownerRow.entity_type ?? ownerRow.entityType ?? "").trim() &&
+    source?.clientCompanyDesignation?.trim()
+  ) {
+    ownerRow.entity_type = source.clientCompanyDesignation.trim();
+  }
+  const person = personNameFromApplicantRecord(ownerRow);
   if (!person) return;
   formValues.project_Client_Name = person;
   formValues["{{CLIENT_NAME}}"] = person;
+  const honorific = clientHonorificFromApplicant(ownerRow);
+  formValues["{{CLIENT_HONORIFIC}}"] = honorific;
+  formValues.project_Client_Honorific = honorific;
 }
 
 export async function fetchApplicationPreviewHtmlRaw(

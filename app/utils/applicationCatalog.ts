@@ -7,6 +7,7 @@ import {
   normalizeWard,
 } from "@/app/lib/projectDocumentAutofill/utils";
 import { primaryApplicantLabelFromRoster } from "@/app/utils/projectAccess";
+import { clientHonorificFromApplicant } from "@/app/utils/personSalutation";
 import { getProjectBaseTitle } from "@/app/utils/projectTitleProposal";
 
 /**
@@ -2774,7 +2775,7 @@ export function numberToEnglishWords(raw: string | number | null | undefined): s
 export function resolveCatalogPlaceholderValue(
   placeholder: ApplicationCatalogPlaceholder,
   project: CatalogProjectSource | null | undefined,
-  opts?: { applicantType?: string | null }
+  opts?: { applicantType?: string | null; sectionLabel?: string | null }
 ): string {
   const applicants = project?.applicant_details?.applicants;
   // Role-specific consultant names (fact sheet) — even if catalog row is still "computed".
@@ -2874,6 +2875,13 @@ export function resolveCatalogPlaceholderValue(
       placeholder.token === "{{OWNER_OR_DEVELOPER}}"
     ) {
       return primaryApplicantLabelFromRoster(applicants);
+    }
+    if (
+      placeholder.id === "client_honorific" ||
+      placeholder.token === "{{CLIENT_HONORIFIC}}"
+    ) {
+      const ownerRow = pickApplicant(applicants, null, true);
+      return clientHonorificFromApplicant(ownerRow as JsonRecord | undefined);
     }
     // Prefer architect/LS salutation when application type has no applicant_type.
     if (placeholder.id === "salutation" || placeholder.token === "{{SALUTATION}}") {
@@ -3284,21 +3292,26 @@ export function normalizePlotTypeLabelsInTemplateHtml(
   );
 
   const belongs = String(plotBelongs ?? "").trim();
+  const isPlotAreaCertificate =
+    /\bpac-reference\b/i.test(html) || /\bPLOT AREA CERTIFICATE\b/i.test(html);
   if (belongs) {
     const surveyLabel = surveyKindLabelForPlot(belongs);
     const placeLabel = placeKindLabelForPlot(belongs);
+    const placeLabelForTable = isPlotAreaCertificate
+      ? `Of ${placeLabel}`
+      : placeLabel;
     const surveyToken = surveyNumberTokenForPlot(belongs);
     const placeToken = placeValueTokenForPlot(belongs);
 
     // Label: "Plot No./ C.S. No./ C.T.S. No. / F.P No." (flexible punctuation)
     out = out.replace(
       /Plot\s*No\.?\s*\/\s*C\.?\s*S\.?\s*No\.?\s*\/\s*C\.?\s*T\.?\s*S\.?\s*No\.?\s*\/\s*F\.?\s*P\.?\s*No\.?/gi,
-      surveyLabel
+      isPlotAreaCertificate ? `On plot bearing ${surveyLabel}` : surveyLabel
     );
     // Inline prose variant without spaces around slashes
     out = out.replace(
       /Plot\s*No\.\s*\/C\.S\.\s*No\.\/C\.T\.S\.\s*No\.\/\s*F\.P\s*No\.?/gi,
-      surveyLabel
+      isPlotAreaCertificate ? `On plot bearing ${surveyLabel}` : surveyLabel
     );
 
     // Value slash of four plot tokens (optional <span class="value-bold"> wrappers)
@@ -3315,21 +3328,41 @@ export function normalizePlotTypeLabelsInTemplateHtml(
     // Label: "Division/ Village/ T.P. Scheme No." (+ "of " / "Town Planning Scheme")
     out = out.replace(
       /(?:of\s+)?Division\s*\/\s*Village\s*\/\s*(?:T\.?\s*P\.?\s*Scheme|Town\s+Planning\s+Scheme)\s*No\.?/gi,
-      placeLabel
+      placeLabelForTable
     );
     out = out.replace(
       /Division\s*\/\s*Village\s*\/\s*Town\s+Planning\s+Scheme\s*No\.?/gi,
-      placeLabel
+      placeLabelForTable
     );
 
-    // Value slash Division/Village/TPS
+    // Value slash Division/Village/TPS (bare place token — "Of" is on the label for PAC)
+    const placeValueHtml = `<span class="value-bold">${placeToken}</span>`;
     out = out.replace(
       new RegExp(
-        `${tok("DIVISION")}\\s*\\/\\s*${tok("VILLAGE")}\\s*\\/\\s*${tok("TPS_NO")}`,
+        `(?:Of\\s+)?${tok("DIVISION")}\\s*\\/\\s*${tok("VILLAGE")}\\s*\\/\\s*${tok("TPS_NO")}`,
         "gi"
       ),
-      `<span class="value-bold">${placeToken}</span>`
+      placeValueHtml
     );
+
+    // PAC: collapsed Storage rows may label the cell "Village" only — prefix the key.
+    if (isPlotAreaCertificate) {
+      const escapedPlaceLabel = placeLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      out = out.replace(
+        new RegExp(
+          `(<td class="lbl">\\s*)(?!Of\\s)(${escapedPlaceLabel})(\\s*</td>)`,
+          "gi"
+        ),
+        "$1Of $2$3"
+      );
+      out = out.replace(
+        new RegExp(
+          `(<td class="lbl">\\s*Of\\s+${escapedPlaceLabel}\\s*</td>\\s*<td class="meta-colon">\\s*:\\s*</td>\\s*<td>)\\s*Of\\s+`,
+          "gi"
+        ),
+        "$1"
+      );
+    }
   }
 
   return out;
