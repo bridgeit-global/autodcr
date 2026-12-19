@@ -374,7 +374,6 @@ export function ownerMetadataToFormFields(
   return {
     entityType: String(meta.entity_type || ""),
     entityName: String(meta.entity_name || ""),
-    firstName: String(meta.first_name || ""),
     salutation: String(meta.salutation || ""),
     firstName: String(meta.first_name || ""),
     middleName: String(meta.middle_name || ""),
