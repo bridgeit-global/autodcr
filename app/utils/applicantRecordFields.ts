@@ -248,6 +248,8 @@ export function serializeApplicantRowForStorage(
   if (firstName) out.first_name = firstName;
   if (middleName) out.middle_name = middleName;
   if (lastName) out.last_name = lastName;
+  const salutation = pickText(row.salutation, row.Salutation);
+  if (salutation) out.salutation = salutation;
 
   return out;
 }

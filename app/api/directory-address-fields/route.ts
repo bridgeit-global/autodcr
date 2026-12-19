@@ -20,6 +20,7 @@ type AddressFields = {
   first_name: string;
   middle_name: string;
   last_name: string;
+  salutation: string;
 };
 
 function pickText(...values: Array<unknown>): string {
@@ -75,6 +76,7 @@ function addressFieldsFromMeta(meta: Record<string, unknown>): AddressFields {
     first_name: pickText(meta.first_name, meta.firstName),
     middle_name: pickText(meta.middle_name, meta.middleName),
     last_name: pickText(meta.last_name, meta.lastName),
+    salutation: pickText(meta.salutation),
   };
 }
 

@@ -23,6 +23,7 @@ import {
   getSupabasePublicUrl,
 } from "@/app/utils/supabaseEnv";
 import { parseLetterheadContentInset } from "@/app/utils/letterheadContentInset";
+import { normalizeSalutation } from "@/app/utils/personSalutation";
 
 const CONSULTANT_CERTIFICATE_STORAGE_BY_TYPE: Record<string, string> = {
   Architect: "coa_certificate",
@@ -250,6 +251,13 @@ export async function POST(request: NextRequest) {
     }
 
     const consultantType = requiredString(body.consultantType, "Consultant type");
+    const salutation = normalizeSalutation(body.salutation);
+    if (!salutation) {
+      return NextResponse.json(
+        { error: "Select Salutation (Mr. or Mrs.)" },
+        { status: 400 }
+      );
+    }
     const firstName = requiredString(body.firstName, "First name");
     const lastName = requiredString(body.lastName, "Last name");
     const email = requiredString(body.email, "Email").toLowerCase();
@@ -299,6 +307,7 @@ export async function POST(request: NextRequest) {
 
     const payload: PartialConsultantPayload = {
       consultantType,
+      salutation,
       firstName,
       middleName: String(body.middleName || "").trim(),
       lastName,

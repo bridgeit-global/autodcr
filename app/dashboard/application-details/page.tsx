@@ -88,6 +88,7 @@ import {
   resolveOwnerEntityTypeForDesignation,
   resolveOwnerSignatoryDesignationForPrint,
 } from "@/app/utils/applicantRecordFields";
+import { normalizeSalutation } from "@/app/utils/personSalutation";
 import { templateTypeLicenseUrlKeys } from "@/app/utils/consultantTemplateTokens";
 import {
   parseLetterheadContentInset,
@@ -212,6 +213,7 @@ type PreviewProjectData = {
       letterhead_url?: string;
       letterheadUrl?: string;
       name?: string;
+      salutation?: string;
       first_name?: string;
       middle_name?: string;
       last_name?: string;
@@ -774,6 +776,12 @@ function pickEntityTypeFromMeta(meta: unknown): string | undefined {
   return value || undefined;
 }
 
+function pickSalutationFromMeta(meta: unknown): string | undefined {
+  const m = unwrapUserMetaRecord(meta);
+  const value = normalizeSalutation(metaString(m, "salutation"));
+  return value || undefined;
+}
+
 function pickPersonFullNameFromMeta(meta: unknown): string | undefined {
   const m = unwrapUserMetaRecord(meta);
   if (!m) return undefined;
@@ -1067,6 +1075,10 @@ async function buildApplicationPreviewContext(
     ownerApplicant?.pin_code?.trim() ||
     ownerApplicant?.zip?.trim() ||
     "";
+  let clientSalutation =
+    pickSalutationFromMeta(ownerApplicant) ||
+    normalizeSalutation(ownerApplicant?.salutation) ||
+    "";
 
   const mergeConsultantMeta = (
     meta: unknown,
@@ -1255,6 +1267,10 @@ async function buildApplicationPreviewContext(
       const resolved = pickPincodeFromMeta(ownerMeta);
       if (resolved) clientPincode = resolved;
     }
+    const resolvedSalutation = pickSalutationFromMeta(ownerMeta);
+    if (resolvedSalutation) {
+      clientSalutation = resolvedSalutation;
+    }
     const resolvedCompany = pickEntityNameFromMeta(ownerMeta);
     if (resolvedCompany && !clientCompanyName) {
       clientCompanyName = resolvedCompany;
@@ -1319,6 +1335,33 @@ async function buildApplicationPreviewContext(
       })
     : "";
 
+  const previewProjectData = (() => {
+    const salutation = clientSalutation.trim();
+    const entityType = resolvedOwnerEntityType.trim();
+    if (!effectiveProjectData?.applicant_details?.applicants?.length) {
+      return effectiveProjectData;
+    }
+    if (!salutation && !entityType) return effectiveProjectData;
+    const applicants = effectiveProjectData.applicant_details.applicants.map((row) => {
+      if (!isOwnerApplicantType(row.applicantType || row.applicant_type || "")) {
+        return row;
+      }
+      const patch: Record<string, string> = {};
+      if (salutation && !normalizeSalutation(row.salutation)) {
+        patch.salutation = salutation;
+      }
+      const existingType = String(row.entity_type || row.entityType || "").trim();
+      if (entityType && !existingType) {
+        patch.entity_type = entityType;
+      }
+      return Object.keys(patch).length > 0 ? { ...row, ...patch } : row;
+    });
+    return {
+      ...effectiveProjectData,
+      applicant_details: { applicants },
+    };
+  })();
+
   const fields = mapApplicationPreviewFields(
     {
       selectedApplication,
@@ -1371,6 +1414,7 @@ async function buildApplicationPreviewContext(
     consultantEmail,
     clientCompanyName,
     clientName,
+    clientSalutation,
     clientCompanyDesignation,
     clientSignatoryDesignation,
     clientAddressLine1,
@@ -1395,7 +1439,7 @@ async function buildApplicationPreviewContext(
       resolvedOwnerLetterheadUrl: ownerLetterheadUrl,
     },
     consultantLookupUserIds,
-    projectData: effectiveProjectData,
+    projectData: previewProjectData,
     ...(buildingProposalOfficesByKey
       ? { buildingProposalOfficesByKey }
       : {}),

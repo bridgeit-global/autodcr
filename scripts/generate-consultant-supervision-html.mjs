@@ -336,7 +336,7 @@ ${bpToBlock()}
 ${plotAreaMetaTable()}
 <p class="pac-reference">Reference: Building Proposal File No. ${vb("{{FILE_NO}}")}</p>
 <p>Sir,</p>
-<p class="body-indent">I have submitted a proposal on behalf of my/our client Shri/M/s. ${vb("{{CLIENT_NAME}}")} for the proposed development on the above referred plot. The area of the plot is ${vb("{{PLOT_AREA}}")} sq. m as per the P.R. Cards obtained from city Survey office dated ${vb("{{DATE_OF_PRC}}")}. In order to verify the plot area, I/We have carried out the survey of the said plot through our staff to ascertain correctness of the area mentioned in the Property Register Card. The said survey has been carried out on the basis of the boundaries of the plot shown by the Owner/Client. The said area as per the survey now works out to ${vb("{{PLOT_AREA}}")} sq. m and F.S.I. is claimed for the plot area ${vb("{{PLOT_AREA}}")} sq. m</p>
+<p class="body-indent">I have submitted a proposal on behalf of my/our client ${vb("{{CLIENT_HONORIFIC}}")} ${vb("{{CLIENT_NAME}}")} for the proposed development on the above referred plot. The area of the plot is ${vb("{{PLOT_AREA}}")} sq. m as per the P.R. Cards obtained from city Survey office dated ${vb("{{DATE_OF_PRC}}")}. In order to verify the plot area, I/We have carried out the survey of the said plot through our staff to ascertain correctness of the area mentioned in the Property Register Card. The said survey has been carried out on the basis of the boundaries of the plot shown by the Owner/Client. The said area as per the survey now works out to ${vb("{{PLOT_AREA}}")} sq. m and F.S.I. is claimed for the plot area ${vb("{{PLOT_AREA}}")} sq. m</p>
 ${closing(
   `<p>For ${vb("{{CONSULTANT_FIRM}}")},</p>
 ${dscSlot()}
