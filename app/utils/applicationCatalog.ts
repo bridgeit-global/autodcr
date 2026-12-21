@@ -7,6 +7,7 @@ import {
   normalizeWard,
 } from "@/app/lib/projectDocumentAutofill/utils";
 import { primaryApplicantLabelFromRoster } from "@/app/utils/projectAccess";
+import { lookupPlotWardOffice } from "@/app/utils/plotDropdownMapping";
 import { clientHonorificFromApplicant } from "@/app/utils/personSalutation";
 import { getProjectBaseTitle } from "@/app/utils/projectTitleProposal";
 
@@ -2677,9 +2678,17 @@ export function resolveSuburbFromPlotDetails(
 ): string {
   const regionRaw = String(savePlotDetails?.region ?? "").trim();
   const wardRaw = String(savePlotDetails?.ward ?? "").trim();
+  const normalizedWard = normalizeWard(wardRaw) || wardRaw;
+  // The selected ward's mapped region wins over a stored region that differs.
+  const mappedRegion =
+    lookupPlotWardOffice(wardRaw)?.region?.trim() ||
+    lookupPlotWardOffice(normalizedWard)?.region?.trim() ||
+    "";
+  const wardRegion =
+    mappedRegion || inferLocationFromWard(normalizedWard).region || "";
   const region =
+    (regionRaw.toLowerCase().includes("special") ? regionRaw : wardRegion) ||
     regionRaw ||
-    inferLocationFromWard(normalizeWard(wardRaw) || wardRaw).region ||
     "";
   // Print region only (City / Western / Eastern) — no "Suburb" suffix.
   if (region === "Western Suburb I" || region === "Western Suburb II") {
