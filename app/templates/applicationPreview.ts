@@ -2572,8 +2572,6 @@ function injectPaginatedStyles(
   let resolvedPageMarginBottom = pageMarginBottom;
   let resolvedContentPaddingTop = contentPaddingTop;
   let resolvedContentPaddingBottom = contentPaddingBottom;
-  /** Annexures (PAC, supervision): cap footer reserve so sign tails are not orphans on p2. */
-  const letterheadedFormFooterReservePt = 58;
   if (customInset) {
     const pageWidthPt = wantsA3Page
       ? A4_PAGE_HEIGHT_PT
@@ -2590,13 +2588,6 @@ function injectPaginatedStyles(
       pageWidthPt,
       pageHeightPt
     );
-    if (isLetterheadedForm) {
-      const logoClearFirstTopPt = parseFloat(effectivePageMarginTopFirst) || 115;
-      margins.topPt = Math.max(margins.topPt, logoClearFirstTopPt);
-      if (margins.bottomPt > letterheadedFormFooterReservePt) {
-        margins.bottomPt = letterheadedFormFooterReservePt;
-      }
-    }
     /*
      * Acceptance: custom inset often reserves the gold footer + the empty scan
      * band under the yellow bar (~14% ≈ 118pt). That band is not usable for

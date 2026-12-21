@@ -74,22 +74,21 @@ const architectSignerBlock = (opts = {}) => {
   const addr = opts.includeAddress
     ? signerRow(
         "Address",
-        `${vb("{{ARCHITECT_ADDRESS_LINE_1}}")}<br>${vb("{{ARCHITECT_ADDRESS_LINE_2}}")}<br>${vb("{{ARCHITECT_ADDRESS_LINE_3}}")}`
+        `${vb("{{CONSULTANT_FIRM}}")}<br>${vb("{{ARCHITECT_ADDRESS_LINE_1}}")}<br>${vb("{{ARCHITECT_ADDRESS_LINE_2}}")}<br>${vb("{{ARCHITECT_ADDRESS_LINE_3}}")}`
       )
     : "";
   const dateRow = signerRow("Date", vb("{{LETTER_DATE}}"), {
     trClass: "architect-sign-date",
   });
   const roleRow = signerRow(
-    "",
     `<span class="signer-role">${vb("{{ARCHITECT_OR_LS_ROLE}}")}</span>`,
+    "",
     { trClass: "signer-role-row", colon: "" }
   );
   return `<div class="architect-block">
 <table class="label-value-table signer-details">
 ${roleRow}
 ${signerRow("Name", vb("{{ARCHITECT_LS_NAME}}"))}
-${signerRow("Entity Name", vb("{{CONSULTANT_FIRM}}"))}
 ${signerRow("{{ARCHITECT_OR_LS_REG_LABEL}}", vb("{{ARCHITECT_LS_REG_NO}}"))}
 ${signerRow("Valid upto", vb("{{ARCHITECT_LS_VALIDITY}}"))}
 ${addr}
@@ -107,9 +106,8 @@ ${architectSignerBlock(opts)}
 </div>`;
 const consultantSignerBlock = (roleLabel, nameToken) => `<div class="consultant-block">
 <table class="label-value-table signer-details">
-${signerRow("", `<span class="signer-role">${roleLabel}</span>`, { trClass: "signer-role-row", colon: "" })}
+${signerRow(`<span class="signer-role">${roleLabel}</span>`, "", { trClass: "signer-role-row", colon: "" })}
 ${signerRow("Name", vb(nameToken))}
-${signerRow("Entity Name", vb("{{CONSULTANT_FIRM}}"))}
 ${signerRow("Reg. No.", vb("{{REG_NO}}"))}
 ${signerRow("Valid upto", vb("{{VALIDITY}}"))}
 ${signerRow("Date", vb("{{LETTER_DATE}}"), { trClass: "architect-sign-date" })}
