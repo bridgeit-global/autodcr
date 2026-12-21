@@ -2686,10 +2686,7 @@ export function resolveSuburbFromPlotDetails(
     "";
   const wardRegion =
     mappedRegion || inferLocationFromWard(normalizedWard).region || "";
-  const region =
-    (regionRaw.toLowerCase().includes("special") ? regionRaw : wardRegion) ||
-    regionRaw ||
-    "";
+  const region = wardRegion || regionRaw || "";
   // Print region only (City / Western / Eastern) — no "Suburb" suffix.
   if (region === "Western Suburb I" || region === "Western Suburb II") {
     return "Western";

@@ -44,7 +44,7 @@ function savePlotPatchFromExtracted(
     assign("zone", normalizeZone(extracted.zone));
     assign("ward", ward);
     if (region) {
-      const plotBelongs = defaultPlotBelongsForRegion(region);
+      const plotBelongs = defaultPlotBelongsForRegion(region, ward);
       if (plotBelongs) patch.plotBelongsTo = plotBelongs;
     }
   }
