@@ -123,8 +123,27 @@ const SAVE_PLOT_FORM_DEFAULTS: SavePlotFormData = {
   plotEntries: [{ ctsNumber: "", sacNumber: "", verifyPropertyTax: "", prCard: "" }],
 };
 
+const CITY_WARDS = new Set([
+  "A Ward",
+  "B Ward",
+  "C Ward",
+  "D Ward",
+  "E Ward",
+  "F/N Ward",
+  "F/S Ward",
+  "G/N Ward",
+  "G/S Ward",
+]);
+
+function isBpSpecialCellRegion(region: string): boolean {
+  return region.trim().toLowerCase() === "bp special cell";
+}
+
 /** Base plot-belongs choices by region only (no F.P.No here). */
-function plotBelongsBaseOptionsForRegion(region: string): SavePlotFormData["plotBelongsTo"][] {
+function plotBelongsBaseOptionsForRegion(
+  region: string,
+  ward?: string
+): SavePlotFormData["plotBelongsTo"][] {
   if (region === "City") return ["CS No."];
   if (
     region === "Western" ||
@@ -134,6 +153,12 @@ function plotBelongsBaseOptionsForRegion(region: string): SavePlotFormData["plot
   ) {
     return ["CTS No."];
   }
+  // BP Special Cell covers every zone, so the plot type follows the selected ward.
+  if (isBpSpecialCellRegion(region)) {
+    const normalizedWard = normalizeWard(ward || "") || (ward || "").trim();
+    if (!normalizedWard) return [];
+    return CITY_WARDS.has(normalizedWard) ? ["CS No."] : ["CTS No."];
+  }
   return [];
 }
 
@@ -142,15 +167,18 @@ function plotBelongsOptionsForRegionAndWard(
   region: string,
   ward: string | undefined
 ): SavePlotFormData["plotBelongsTo"][] {
-  const base = plotBelongsBaseOptionsForRegion(region);
+  const base = plotBelongsBaseOptionsForRegion(region, ward);
   if (base.length === 0) return [];
   if (!ward || !WARDS_WITH_FP_OPTION.has(ward)) return base;
   return [...base, "F.P.No"];
 }
 
 /** Auto-selected plot type when ward is not an FP ward (or ward not chosen yet): CS or CTS only. */
-function defaultBasePlotBelongsForRegion(region: string): SavePlotFormData["plotBelongsTo"] {
-  const base = plotBelongsBaseOptionsForRegion(region);
+function defaultBasePlotBelongsForRegion(
+  region: string,
+  ward?: string
+): SavePlotFormData["plotBelongsTo"] {
+  const base = plotBelongsBaseOptionsForRegion(region, ward);
   return base.length === 1 ? base[0] : "";
 }
 
@@ -1113,6 +1141,22 @@ export default function ProjectDetailsClient() {
       const next = normalizePlotBelongsForRegion(
         selectedRegion,
         selectedWard || undefined,
+        current
+      );
+      if (current !== next) {
+        setSavePlotValue("plotBelongsTo", next, { shouldValidate: false });
+      }
+    } else if (
+      prevWardRef.current === "" &&
+      selectedWard &&
+      isBpSpecialCellRegion(selectedRegion)
+    ) {
+      // First ward chosen after the ward was cleared. BP Special Cell derives
+      // "This plot belongs to" from that ward.
+      const current = getSavePlotValues().plotBelongsTo;
+      const next = normalizePlotBelongsForRegion(
+        selectedRegion,
+        selectedWard,
         current
       );
       if (current !== next) {

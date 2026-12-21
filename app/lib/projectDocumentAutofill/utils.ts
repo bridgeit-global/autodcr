@@ -216,6 +216,7 @@ export function normalizeRegion(value: string | null | undefined): string {
   if (/western/i.test(v)) return "Western";
   if (/eastern/i.test(v)) return "Eastern";
   if (/city/i.test(v)) return "City";
+  if (/special\s*cell/i.test(v)) return "BP Special Cell";
   return v;
 }
 
@@ -487,7 +488,8 @@ export function isLeafRow(row: RawExtractRow): boolean {
 }
 
 export function defaultPlotBelongsForRegion(
-  region: string
+  region: string,
+  ward?: string
 ): "CTS No." | "CS No." | "F.P.No" | "" {
   if (region === "City") return "CS No.";
   if (
@@ -497,6 +499,11 @@ export function defaultPlotBelongsForRegion(
     region === "Eastern"
   ) {
     return "CTS No.";
+  }
+  if (region.trim().toLowerCase() === "bp special cell") {
+    const normalizedWard = normalizeWard(ward || "") || (ward || "").trim();
+    if (!normalizedWard) return "";
+    return WARD_TO_REGION[normalizedWard] === "City" ? "CS No." : "CTS No.";
   }
   return "";
 }
@@ -586,7 +593,8 @@ export function migrateSavePlotRegion(
   if (
     current === "Western Suburb I" ||
     current === "Western Suburb II" ||
-    current === "City"
+    current === "City" ||
+    current === "BP Special Cell"
   ) {
     return current;
   }
@@ -685,7 +693,10 @@ export function enrichSavePlotLocation(patch: Record<string, unknown>): Record<s
   }
 
   if (region && !next.plotBelongsTo) {
-    const plotBelongs = defaultPlotBelongsForRegion(region);
+    const plotBelongs = defaultPlotBelongsForRegion(
+      region,
+      pickString(next.ward as string | undefined)
+    );
     if (plotBelongs) next.plotBelongsTo = plotBelongs;
   }
 

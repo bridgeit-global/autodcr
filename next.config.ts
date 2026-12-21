@@ -6,7 +6,7 @@ const projectRoot = path.join(__dirname);
 const nextConfig: NextConfig = {
 	// Allow HMR /_next/* when opening the dev app via LAN IP (not only localhost).
 	// Add more entries if your machine gets a different IP on another network.
-	allowedDevOrigins: ["192.168.1.*"],
+	allowedDevOrigins: ["192.168.1.*", "127.0.0.1"],
 	transpilePackages: [
 		"@mlightcad/cad-simple-viewer",
 		"@mlightcad/data-model",

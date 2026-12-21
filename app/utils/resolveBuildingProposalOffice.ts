@@ -74,10 +74,10 @@ function resolveOfficeKey(
   ward?: string
 ): BuildingProposalOfficeKey | undefined {
   const normalizedRegion = (region || "").trim().toLowerCase();
-  if (normalizedRegion.includes("special")) return "special_cell";
 
   // The selected ward's row in plot_ward_offices decides the office, including
-  // older projects whose stored region is "Western" or otherwise differs.
+  // older projects whose stored region is "Western" or otherwise differs,
+  // and BP Special Cell, which can select any ward.
   const mappedOfficeId = lookupPlotWardOffice(ward)?.building_proposal_office_id;
   if (mappedOfficeId) {
     return mappedOfficeId as BuildingProposalOfficeKey;
@@ -112,7 +112,6 @@ export function resolveBuildingProposalRegion(
   ward?: string
 ): string {
   const storedRegion = (region || "").trim();
-  if (storedRegion.toLowerCase().includes("special")) return storedRegion;
   const mappedRegion = lookupPlotWardOffice(ward)?.region?.trim();
   if (mappedRegion) return mappedRegion;
   return regionFromWard(ward) || storedRegion;
