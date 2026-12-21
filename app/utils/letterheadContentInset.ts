@@ -13,8 +13,8 @@ export type LetterheadContentInset = {
 
 /** Same visual as today’s fixed blue overlay before drag was added. */
 export const DEFAULT_LETTERHEAD_CONTENT_INSET: LetterheadContentInset = {
-  topPct: 14,
-  bottomPct: 14,
+  topPct: 10,
+  bottomPct: 10,
   leftPct: 8,
   rightPct: 8,
 };
