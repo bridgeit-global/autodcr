@@ -30,6 +30,7 @@ import {
   applyWardToOfficerName,
   CORRESPONDENCE_AUTHORITY_ALL,
   resolveBuildingProposalOffice,
+  resolveBuildingProposalRegion,
   selectOfficesForAuthority,
   type BuildingProposalAddressBlock,
   type CorrespondenceOfficesByAuthority,
@@ -831,18 +832,24 @@ export function mapToPdfFieldValues(
         line3: buildingProposalAddressFormatted.line3,
       }
     : undefined;
+  const regionForBuildingProposalDesignation = resolveBuildingProposalRegion(
+    regionForProjectToken,
+    wardForProjectToken
+  )
+    .trim()
+    .toLowerCase();
   let officerDesignationDisplay = "O/o The Dy. Ch. Eng. (B.P.)";
   let officerZoneSuffix =
-    (regionForProjectToken || "").trim().toLowerCase() === "eastern"
+    regionForBuildingProposalDesignation === "eastern"
       ? "E. S.,"
       : ["western", "western suburb i", "western suburb ii"].includes(
-            (regionForProjectToken || "").trim().toLowerCase()
+            regionForBuildingProposalDesignation
           )
         ? "W. S.,"
         : "";
   let buildingProposalBaseDesignation =
     ["western", "western suburb i", "western suburb ii"].includes(
-      (regionForProjectToken || "").trim().toLowerCase()
+      regionForBuildingProposalDesignation
     )
       ? "The Executive Engineer (W.S.) - I"
       : "The Executive Engineer (E.S.) - I";
