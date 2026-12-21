@@ -357,6 +357,60 @@ export type Database = {
           },
         ]
       }
+      plot_dropdown_mapping: {
+        Row: {
+          id: number
+          plot_belongs_to: string
+          region: string
+          survey_number: string | null
+          village_name: string
+          ward: string
+          zone: string
+        }
+        Insert: {
+          id: number
+          plot_belongs_to: string
+          region: string
+          survey_number?: string | null
+          village_name: string
+          ward: string
+          zone: string
+        }
+        Update: {
+          id?: number
+          plot_belongs_to?: string
+          region?: string
+          survey_number?: string | null
+          village_name?: string
+          ward?: string
+          zone?: string
+        }
+        Relationships: []
+      }
+      plot_ward_offices: {
+        Row: {
+          building_proposal_office_id: string
+          fire_consultant_office_id: string
+          region: string
+          ward: string
+          zone: string
+        }
+        Insert: {
+          building_proposal_office_id: string
+          fire_consultant_office_id: string
+          region: string
+          ward: string
+          zone: string
+        }
+        Update: {
+          building_proposal_office_id?: string
+          fire_consultant_office_id?: string
+          region?: string
+          ward?: string
+          zone?: string
+        }
+        Relationships: []
+      }
       building_proposal_offices: {
         Row: {
           authority: string
@@ -813,6 +867,17 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      get_plot_dropdown_options: {
+        Args: {
+          p_level: string
+          p_region?: string | null
+          p_zone?: string | null
+          p_ward?: string | null
+          p_plot_belongs_to?: string | null
+          p_village_name?: string | null
+        }
+        Returns: string[]
+      }
       user_can_access_project: {
         Args: { p_project_id: string }
         Returns: boolean

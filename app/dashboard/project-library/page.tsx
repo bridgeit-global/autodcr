@@ -44,6 +44,7 @@ import {
   projectLibraryFixedRelativeStem,
 } from "@/app/utils/projectSections";
 import { applyProjectAutofillDrafts } from "@/app/lib/projectDocumentAutofill";
+import { loadPlotCsCtsMapping } from "@/app/utils/plotCsCtsMapping";
 import { normalizeExpiryDate } from "@/app/lib/projectDocumentAutofill/utils";
 import { getFieldLabel } from "@/app/lib/documentValidation/fieldLabels";
 import { useProjectLibraryExtraction } from "@/app/hooks/useProjectLibraryExtraction";
@@ -1111,6 +1112,7 @@ export default function ProjectLibraryPage() {
     }
 
     if (outcome.autofill) {
+      await loadPlotCsCtsMapping();
       applyProjectAutofillDrafts(outcome.autofill);
 
       /*

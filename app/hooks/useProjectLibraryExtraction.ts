@@ -13,6 +13,7 @@ import {
   getProjectLibraryFile,
 } from "@/app/utils/projectLibraryFiles";
 import { validateDocumentFile } from "@/app/utils/validateDocumentApi";
+import { loadPlotCsCtsMapping } from "@/app/utils/plotCsCtsMapping";
 
 export type ProjectLibraryExtractionOutcome = {
   extractions: ProjectLibraryExtraction[];
@@ -313,6 +314,9 @@ export function useProjectLibraryExtraction() {
           });
         }
 
+        if (extractions.length > 0 && !primaryPrFailed) {
+          await loadPlotCsCtsMapping();
+        }
         const autofill =
           extractions.length > 0 && !primaryPrFailed
             ? buildProjectAutofillFromExtractions(extractions)

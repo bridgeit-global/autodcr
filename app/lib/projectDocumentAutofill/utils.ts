@@ -1,8 +1,5 @@
-import ctsMappingData from "@/app/utils/villageToCtsMapping.json";
 import { LOCATION_KEYS } from "./types";
-
-type WardVillageMapping = Record<string, Record<string, string[]>>;
-const ctsMapping = ctsMappingData as unknown as WardVillageMapping;
+import { getPlotCsCtsMapping, isPlotCsCtsMappingLoaded } from "@/app/utils/plotCsCtsMapping";
 
 const ZERO = "0";
 
@@ -214,6 +211,8 @@ export function normalizeRegion(value: string | null | undefined): string {
   if (!v) return "";
   // Ward mis-filed under region (e.g. "H/W Ward") — handled by normalizeWard instead.
   if (/\bward\b/i.test(v)) return "";
+  if (/western\s*suburb\s*(ii|2)\b/i.test(v)) return "Western Suburb II";
+  if (/western\s*suburb\s*(i|1)\b/i.test(v)) return "Western Suburb I";
   if (/western/i.test(v)) return "Western";
   if (/eastern/i.test(v)) return "Eastern";
   if (/city/i.test(v)) return "City";
@@ -321,7 +320,7 @@ export function isKnownVillageForWard(
   const w = (ward ?? "").trim();
   const v = normalizeVillageName(village);
   if (!w || !v) return false;
-  return Object.keys(ctsMapping[w] ?? {}).includes(v);
+  return Object.keys(getPlotCsCtsMapping()[w] ?? {}).includes(v);
 }
 
 function looksLikeRoadOrAddress(value: string): boolean {
@@ -333,7 +332,7 @@ export function matchVillageToWardOptions(ward: string, village: string): string
   const v = normalizeVillageName(village);
   if (!v || !ward) return v;
 
-  const wardVillages = Object.keys(ctsMapping[ward] ?? {});
+  const wardVillages = Object.keys(getPlotCsCtsMapping()[ward] ?? {});
   if (!wardVillages.length) return v;
   if (wardVillages.includes(v)) return v;
 
@@ -370,7 +369,7 @@ export function matchVillageToWardOptions(ward: string, village: string): string
 export function inferVillageFromCts(ward: string, ctsNumbers: string[]): string {
   if (!ward || !ctsNumbers.length) return "";
 
-  const wardData = ctsMapping[ward];
+  const wardData = getPlotCsCtsMapping()[ward];
   if (!wardData) return "";
 
   let candidates: Set<string> | null = null;
@@ -491,7 +490,14 @@ export function defaultPlotBelongsForRegion(
   region: string
 ): "CTS No." | "CS No." | "F.P.No" | "" {
   if (region === "City") return "CS No.";
-  if (region === "Western" || region === "Eastern") return "CTS No.";
+  if (
+    region === "Western" ||
+    region === "Western Suburb I" ||
+    region === "Western Suburb II" ||
+    region === "Eastern"
+  ) {
+    return "CTS No.";
+  }
   return "";
 }
 
@@ -523,15 +529,90 @@ const WARD_TO_ZONE: Record<string, string> = {
   "R/S Ward": "Zone VII",
 };
 
+const WARD_TO_REGION: Record<string, string> = {
+  "A Ward": "City",
+  "B Ward": "City",
+  "C Ward": "City",
+  "D Ward": "City",
+  "E Ward": "City",
+  "F/N Ward": "City",
+  "F/S Ward": "City",
+  "G/N Ward": "City",
+  "G/S Ward": "City",
+  "H/E Ward": "Western Suburb I",
+  "H/W Ward": "Western Suburb I",
+  "K/E Ward": "Western Suburb I",
+  "K/W Ward": "Western Suburb I",
+  "P/S Ward": "Western Suburb II",
+  "P/N Ward": "Western Suburb II",
+  "L Ward": "Eastern",
+  "M/E Ward": "Eastern",
+  "M/W Ward": "Eastern",
+  "N Ward": "Eastern",
+  "S Ward": "Eastern",
+  "T Ward": "Eastern",
+  "R/N Ward": "Western Suburb II",
+  "R/C Ward": "Western Suburb II",
+  "R/S Ward": "Western Suburb II",
+};
+
 const ZONE_TO_REGION: Record<string, string> = {
   "Zone I": "City",
   "Zone II": "City",
-  "Zone III": "Western",
-  "Zone IV": "Western",
+  "Zone III": "Western Suburb I",
+  // Zone IV is shared by Western Suburb I (K/W) and Western Suburb II (P/S, P/N).
+  "Zone IV": "Western Suburb I",
   "Zone V": "Eastern",
   "Zone VI": "Eastern",
-  "Zone VII": "Eastern",
+  "Zone VII": "Western Suburb II",
 };
+
+const ZONE_VII_WARDS = new Set(["R/N Ward", "R/C Ward", "R/S Ward"]);
+
+/**
+ * Convert a stored region to the current Region dropdown values.
+ * Old projects saved "Western", and Zone VII projects saved "Eastern".
+ */
+export function migrateSavePlotRegion(
+  region: string | null | undefined,
+  zone: string | null | undefined,
+  ward: string | null | undefined
+): string {
+  const current = normalizeRegion(region);
+  const normalizedZone = normalizeZone(zone);
+  const normalizedWard = normalizeWard(ward);
+  const wardRegion = normalizedWard ? WARD_TO_REGION[normalizedWard] ?? "" : "";
+
+  if (
+    current === "Western Suburb I" ||
+    current === "Western Suburb II" ||
+    current === "City"
+  ) {
+    return current;
+  }
+
+  if (current === "Western") {
+    if (wardRegion) return wardRegion;
+    if (normalizedZone === "Zone VII") return "Western Suburb II";
+    if (normalizedZone === "Zone III" || normalizedZone === "Zone IV") {
+      return "Western Suburb I";
+    }
+    return "Western Suburb I";
+  }
+
+  if (current === "Eastern") {
+    if (ZONE_VII_WARDS.has(normalizedWard)) return "Western Suburb II";
+    if (!normalizedWard && normalizedZone === "Zone VII") return "Western Suburb II";
+    return "Eastern";
+  }
+
+  if (!current) {
+    if (wardRegion) return wardRegion;
+    if (normalizedZone) return ZONE_TO_REGION[normalizedZone] ?? "";
+  }
+
+  return current;
+}
 
 /** Find ward from village label using static CS/CTS mapping (unique match only). */
 export function inferWardFromVillage(village: string | null | undefined): string {
@@ -541,7 +622,7 @@ export function inferWardFromVillage(village: string | null | undefined): string
   const upper = normalized.toUpperCase();
   const matches = new Set<string>();
 
-  for (const [ward, villages] of Object.entries(ctsMapping)) {
+  for (const [ward, villages] of Object.entries(getPlotCsCtsMapping())) {
     if (villages[normalized] || villages[upper]) {
       matches.add(ward);
     }
@@ -558,7 +639,7 @@ export function inferLocationFromWard(ward: string | null | undefined): {
   if (!normalized) return { region: "", zone: "" };
 
   const zone = WARD_TO_ZONE[normalized] ?? "";
-  const region = zone ? ZONE_TO_REGION[zone] ?? "" : "";
+  const region = WARD_TO_REGION[normalized] ?? (zone ? ZONE_TO_REGION[zone] ?? "" : "");
   return { region, zone };
 }
 
@@ -628,7 +709,7 @@ export function enrichSavePlotLocation(patch: Record<string, unknown>): Record<s
   const currentValid =
     !!currentVillageEarly &&
     !!wardForVillage &&
-    Object.keys(ctsMapping[wardForVillage] ?? {}).includes(currentVillageEarly);
+    Object.keys(getPlotCsCtsMapping()[wardForVillage] ?? {}).includes(currentVillageEarly);
   if (hintedVillage && (!currentVillageEarly || !currentValid)) {
     next.villageName = hintedVillage;
   }
@@ -650,6 +731,7 @@ export function enrichSavePlotLocation(patch: Record<string, unknown>): Record<s
   const resolvedWard = pickString(next.ward as string | undefined);
   const resolvedVillage = pickString(next.villageName as string | undefined);
   if (
+    isPlotCsCtsMappingLoaded() &&
     resolvedWard &&
     resolvedVillage &&
     !isKnownVillageForWard(resolvedWard, resolvedVillage) &&
@@ -687,6 +769,13 @@ export function enrichSavePlotLocation(patch: Record<string, unknown>): Record<s
   if (next.dpZone) {
     next.dpZone = normalizeDpZoneForForm(String(next.dpZone));
   }
+
+  const migratedRegion = migrateSavePlotRegion(
+    pickString(next.region as string | null | undefined),
+    pickString(next.zone as string | null | undefined),
+    pickString(next.ward as string | null | undefined)
+  );
+  if (migratedRegion) next.region = migratedRegion;
 
   return next;
 }

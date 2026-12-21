@@ -3,7 +3,6 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "generate-dp2034-fp": "node scripts/fetch-dp2034-fp-static.mjs",
     "build:reckoner-index": "node scripts/build-ready-reckoner-index.mjs",
     "seed:reckoner": "node scripts/seed-ready-reckoner.mjs",
     "generate-sql-values": "node scripts/generate-sql-values-from-demo.mjs",
