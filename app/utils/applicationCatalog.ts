@@ -2682,6 +2682,9 @@ export function resolveSuburbFromPlotDetails(
     inferLocationFromWard(normalizeWard(wardRaw) || wardRaw).region ||
     "";
   // Print region only (City / Western / Eastern) — no "Suburb" suffix.
+  if (region === "Western Suburb I" || region === "Western Suburb II") {
+    return "Western";
+  }
   if (region === "City" || region === "Western" || region === "Eastern") {
     return region;
   }

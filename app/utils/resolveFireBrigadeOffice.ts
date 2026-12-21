@@ -1,4 +1,5 @@
 import type { BuildingProposalAddressBlock } from "@/app/utils/resolveBuildingProposalOffice";
+import { lookupPlotWardOffice } from "@/app/utils/plotDropdownMapping";
 
 export type FireBrigadeOfficeKey =
   | "rcc_i"
@@ -38,7 +39,8 @@ export function resolveFireBrigadeOffice(
   officesByKey?: Record<string, BuildingProposalAddressBlock>
 ): BuildingProposalAddressBlock | undefined {
   if (!officesByKey || Object.keys(officesByKey).length === 0) return undefined;
-  const key = resolveFireBrigadeOfficeKey(ward);
+  const mappedKey = lookupPlotWardOffice(ward)?.fire_consultant_office_id;
+  const key = mappedKey && officesByKey[mappedKey] ? mappedKey : resolveFireBrigadeOfficeKey(ward);
   if (!key) return undefined;
   return officesByKey[key];
 }

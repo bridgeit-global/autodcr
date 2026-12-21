@@ -835,11 +835,15 @@ export function mapToPdfFieldValues(
   let officerZoneSuffix =
     (regionForProjectToken || "").trim().toLowerCase() === "eastern"
       ? "E. S.,"
-      : (regionForProjectToken || "").trim().toLowerCase() === "western"
+      : ["western", "western suburb i", "western suburb ii"].includes(
+            (regionForProjectToken || "").trim().toLowerCase()
+          )
         ? "W. S.,"
         : "";
   let buildingProposalBaseDesignation =
-    (regionForProjectToken || "").trim().toLowerCase() === "western"
+    ["western", "western suburb i", "western suburb ii"].includes(
+      (regionForProjectToken || "").trim().toLowerCase()
+    )
       ? "The Executive Engineer (W.S.) - I"
       : "The Executive Engineer (E.S.) - I";
   let buildingProposalOfficerLine = [officerDesignationDisplay, officerZoneSuffix]

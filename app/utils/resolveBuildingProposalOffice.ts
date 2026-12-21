@@ -1,3 +1,5 @@
+import { lookupPlotWardOffice } from "@/app/utils/plotDropdownMapping";
+
 export type BuildingProposalAddressBlock = {
   /** Planning authority bucket the row belongs to (`ALL` = fallback for every authority). */
   authority: string;
@@ -77,14 +79,27 @@ function resolveOfficeKey(
   ward?: string
 ): BuildingProposalOfficeKey | undefined {
   const normalizedRegion = (region || "").trim().toLowerCase();
-  if (normalizedRegion === "city") return "city";
-  if (normalizedRegion === "eastern") return "eastern";
   if (normalizedRegion.includes("special")) return "special_cell";
+  // Older saved projects stored "Western". Keep the previous ward-prefix rule for them.
   if (normalizedRegion === "western") {
     const wardPrefix = normalizeWardPrefix(ward);
     if (wardPrefix === "R" || wardPrefix === "T") return "western_ii";
     return "western_i";
   }
+
+  const mapped = lookupPlotWardOffice(ward);
+  const mappedRegion = (mapped?.region || "").trim().toLowerCase();
+  if (
+    mapped?.building_proposal_office_id &&
+    (!normalizedRegion || normalizedRegion === mappedRegion)
+  ) {
+    return mapped.building_proposal_office_id as BuildingProposalOfficeKey;
+  }
+
+  if (normalizedRegion === "city") return "city";
+  if (normalizedRegion === "eastern") return "eastern";
+  if (normalizedRegion === "western suburb i") return "western_i";
+  if (normalizedRegion === "western suburb ii") return "western_ii";
   return undefined;
 }
 

@@ -3,6 +3,7 @@ import {
   CORRESPONDENCE_AUTHORITY_ALL,
   type CorrespondenceOfficesByAuthority,
 } from "@/app/utils/resolveBuildingProposalOffice";
+import { fetchPlotWardOffices } from "@/app/utils/plotDropdownMapping";
 
 export const CORRESPONDENCE_TYPE_BUILDING_PROPOSAL = "building_proposal";
 export const CORRESPONDENCE_TYPE_FIRE_CONSULTANT = "fire_consultant";
@@ -26,10 +27,13 @@ export async function fetchCorrespondenceOffices(
   correspondenceType: string
 ): Promise<CorrespondenceOfficesByAuthority | null> {
   try {
-    const { data, error } = await supabase
-      .from("building_proposal_offices")
-      .select("id, authority, officer_name, organisation, line1, line2, line3")
-      .eq("correspondence_type", correspondenceType);
+    const [{ data, error }] = await Promise.all([
+      supabase
+        .from("building_proposal_offices")
+        .select("id, authority, officer_name, organisation, line1, line2, line3")
+        .eq("correspondence_type", correspondenceType),
+      fetchPlotWardOffices(supabase),
+    ]);
 
     if (error || !data?.length) return null;
 

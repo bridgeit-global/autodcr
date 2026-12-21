@@ -5,7 +5,6 @@ import { useSearchParams, usePathname, useRouter } from "next/navigation";
 import { useForm, useFieldArray, Controller } from "react-hook-form";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { loadDraft, saveDraft, markPageSaved, isPageSaved } from "@/app/utils/draftStorage";
-import { getSurveyNumbersForPlotFlowSync } from "@/app/utils/villageToSurveyNumbers";
 import { WARDS_WITH_FP_OPTION } from "@/app/utils/dp2034FpWards";
 import {
   DP_ZONE_OPTIONS,
@@ -13,6 +12,12 @@ import {
   type DpZone,
 } from "@/app/utils/dpZoneMajorUseSubUse";
 import { supabase } from "@/app/utils/supabase";
+import { fetchPlotDropdownOptions } from "@/app/utils/plotDropdownMapping";
+import {
+  isPlotCsCtsMappingLoaded,
+  loadPlotCsCtsMapping,
+  subscribePlotCsCtsMapping,
+} from "@/app/utils/plotCsCtsMapping";
 import { fetchProjectForEdit } from "@/app/utils/fetchProjectForEdit";
 import { useUserMetadata } from "@/app/contexts/UserContext";
 import { useDashboardAlertModal } from "@/app/dashboard/context/DashboardAlertModalContext";
@@ -24,10 +29,13 @@ import { BTN_PRIMARY } from "@/app/utils/buttonClasses";
 import { subscribeProjectAutofillApplied } from "@/app/lib/projectDocumentAutofill";
 import {
   enrichSavePlotLocation,
+  inferLocationFromWard,
   inferVillageFromCts,
   matchVillageToWardOptions,
   normalizeDpZoneForForm,
+  migrateSavePlotRegion,
   normalizeVillageForWard,
+  normalizeWard,
   pickString,
   sanitizeCtsNumbers,
 } from "@/app/lib/projectDocumentAutofill/utils";
@@ -118,7 +126,14 @@ const SAVE_PLOT_FORM_DEFAULTS: SavePlotFormData = {
 /** Base plot-belongs choices by region only (no F.P.No here). */
 function plotBelongsBaseOptionsForRegion(region: string): SavePlotFormData["plotBelongsTo"][] {
   if (region === "City") return ["CS No."];
-  if (region === "Western" || region === "Eastern") return ["CTS No."];
+  if (
+    region === "Western" ||
+    region === "Western Suburb I" ||
+    region === "Western Suburb II" ||
+    region === "Eastern"
+  ) {
+    return ["CTS No."];
+  }
   return [];
 }
 
@@ -498,23 +513,22 @@ export default function ProjectDetailsClient() {
     name: "plotEntries",
   });
 
-  // Region to Zone mapping (defined before use)
-  const regionToZonesMap: Record<string, string[]> = {
-    "City": ["Zone I", "Zone II"],
-    "Western": ["Zone III", "Zone IV"],
-    "Eastern": ["Zone V", "Zone VI", "Zone VII"],
-  };
-
   // Helper function to derive region from zone (for backward compatibility)
-  const getRegionFromZone = (zone: string): string => {
+  const getRegionFromZone = (zone: string, ward = ""): string => {
     if (!zone) return "";
+    const fromWard = inferLocationFromWard(normalizeWard(ward) || ward).region;
+    if (fromWard) return fromWard;
     // New zone format
     if (zone === "Zone I" || zone === "Zone II") return "City";
-    if (zone === "Zone III" || zone === "Zone IV") return "Western";
-    if (zone === "Zone V" || zone === "Zone VI" || zone === "Zone VII") return "Eastern";
+    if (zone === "Zone III") return "Western Suburb I";
+    // Zone IV is shared. Without a ward, use Western Suburb I.
+    if (zone === "Zone IV") return "Western Suburb I";
+    if (zone === "Zone V" || zone === "Zone VI") return "Eastern";
+    if (zone === "Zone VII") return "Western Suburb II";
     // Old zone format (backward compatibility)
     if (zone === "City") return "City";
-    if (zone === "Central Mumbai" || zone === "Western South" || zone === "Western North") return "Western";
+    if (zone === "Central Mumbai") return "City";
+    if (zone === "Western South" || zone === "Western North") return "Western Suburb I";
     if (zone === "Eastern Suburbs" || zone === "Northern Suburbs") return "Eastern";
     return "";
   };
@@ -545,10 +559,94 @@ export default function ProjectDetailsClient() {
   const selectedDpZone = watchSavePlot("dpZone");
   const selectedMajorUse = watchSavePlot("majorUseOfPlot");
   
-  // Filter zones based on selected region
-  const zoneOptions = selectedRegion && regionToZonesMap[selectedRegion]
-    ? regionToZonesMap[selectedRegion]
-    : [];
+  const [dbRegionOptions, setDbRegionOptions] = useState<string[] | null>(null);
+  const [dbZoneOptions, setDbZoneOptions] = useState<{ key: string; values: string[] } | null>(null);
+  const [dbWardOptions, setDbWardOptions] = useState<{ key: string; values: string[] } | null>(null);
+  const [dbVillageOptions, setDbVillageOptions] = useState<{ key: string; values: string[] } | null>(null);
+  const [csCtsMappingLoaded, setCsCtsMappingLoaded] = useState(() => isPlotCsCtsMappingLoaded());
+
+  useEffect(() => {
+    let cancelled = false;
+    const unsubscribe = subscribePlotCsCtsMapping(() => {
+      if (!cancelled) setCsCtsMappingLoaded(true);
+    });
+    void loadPlotCsCtsMapping().then(() => {
+      if (!cancelled) setCsCtsMappingLoaded(isPlotCsCtsMappingLoaded());
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchPlotDropdownOptions(supabase, { level: "region" }).then((values) => {
+      if (!cancelled && values && values.length > 0) setDbRegionOptions(values);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const key = selectedRegion || "";
+    if (!key) {
+      setDbZoneOptions(null);
+      return;
+    }
+    void fetchPlotDropdownOptions(supabase, { level: "zone", region: key }).then((values) => {
+      if (!cancelled) setDbZoneOptions({ key, values: values ?? [] });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedRegion]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const key = `${selectedRegion || ""}|${selectedZone || ""}`;
+    if (!selectedRegion || !selectedZone) {
+      setDbWardOptions(null);
+      return;
+    }
+    void fetchPlotDropdownOptions(supabase, {
+      level: "ward",
+      region: selectedRegion,
+      zone: selectedZone,
+    }).then((values) => {
+      if (!cancelled) setDbWardOptions({ key, values: values ?? [] });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedRegion, selectedZone]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const key = `${selectedWard || ""}|${selectedPlotBelongs || ""}`;
+    if (!selectedWard || selectedPlotBelongs === "F.P.No") {
+      setDbVillageOptions(null);
+      return;
+    }
+    void fetchPlotDropdownOptions(supabase, {
+      level: "village",
+      ward: selectedWard,
+      plotBelongsTo: selectedPlotBelongs || "",
+    }).then((values) => {
+      if (!cancelled) setDbVillageOptions(values ? { key, values } : null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedWard, selectedPlotBelongs]);
+
+  // Zones come from plot_dropdown_mapping in Supabase.
+  const zoneOptions =
+    selectedRegion && dbZoneOptions?.key === selectedRegion
+      ? dbZoneOptions.values
+      : [];
   
   // State to store CTS numbers from local mapping
   const [ctsNumbers, setCtsNumbers] = useState<string[]>([]);
@@ -612,7 +710,12 @@ export default function ProjectDetailsClient() {
           
         let zone = String(savePlotDetails.zone || "");
         zone = convertOldZoneToNew(zone);
-        const region = String(savePlotDetails.region || getRegionFromZone(zone));
+        const storedWard = String(savePlotDetails.ward || "");
+        const region = migrateSavePlotRegion(
+          String(savePlotDetails.region || getRegionFromZone(zone, storedWard)),
+          zone,
+          storedWard
+        );
 
         const savePlotFormData: SavePlotFormData = {
           planningAuthority: normalizePlanningAuthority(
@@ -750,6 +853,21 @@ export default function ProjectDetailsClient() {
                 }
                 if (cascadeSource.villageName && cascadeSource.ward) {
                   const loadNumbers = async () => {
+                    if (cascadeSource.plotBelongsTo !== "F.P.No") {
+                      const fromDatabase = await fetchPlotDropdownOptions(supabase, {
+                        level: "survey",
+                        ward: cascadeSource.ward,
+                        plotBelongsTo: cascadeSource.plotBelongsTo || "",
+                        villageName: cascadeSource.villageName,
+                      });
+                      setCtsNumbers([
+                        ...new Set([
+                          ...(fromDatabase ?? []),
+                          ...(cascadeSource.proposedCtsNumber ?? []).map(String),
+                        ]),
+                      ]);
+                      return;
+                    }
                     if (cascadeSource.plotBelongsTo === "F.P.No") {
                       try {
                         const qs = new URLSearchParams({
@@ -759,20 +877,16 @@ export default function ProjectDetailsClient() {
                         });
                         const r = await fetch(`/api/dp2034/map-query?${qs}`);
                         const mapData = await r.json();
-                        if (Array.isArray(mapData.values) && mapData.values.length > 0) {
+                        if (Array.isArray(mapData.values)) {
                           setCtsNumbers(mapData.values);
                           return;
                         }
                       } catch {
-                        /* fall through */
+                        /* leave the survey list empty */
                       }
                     }
                     setCtsNumbers(
-                      getSurveyNumbersForPlotFlowSync(
-                        cascadeSource.ward,
-                        cascadeSource.villageName,
-                        cascadeSource.plotBelongsTo || ""
-                      )
+                      (cascadeSource.proposedCtsNumber ?? []).map(String)
                     );
                   };
                   void loadNumbers();
@@ -1080,7 +1194,7 @@ export default function ProjectDetailsClient() {
       .then((r) => r.json())
       .then((data: { values?: string[] }) => {
         const values = Array.isArray(data.values) ? data.values : [];
-        // Never substitute villageToCtsMapping.json keys here — those are CS/CTS names, not GIS TPS schemes.
+        // TPS schema options come from plot_dropdown_mapping where plot_belongs_to is F.P.No.
         setFpTpsFromApi(values);
         setFpTpsReady(true);
       })
@@ -1162,10 +1276,19 @@ export default function ProjectDetailsClient() {
 
     if (!ward) return;
     if (selectedPlotBelongs === "F.P.No" && !fpTpsReady) return;
+    if (
+      selectedPlotBelongs !== "F.P.No" &&
+      dbVillageOptions?.key !== `${ward}|${selectedPlotBelongs || ""}`
+    ) {
+      return;
+    }
 
     const fpOpts =
       selectedPlotBelongs === "F.P.No" && fpTpsFromApi !== null ? fpTpsFromApi : null;
-    const regularOpts = villageOptionsByWard[ward] ?? [];
+    const regularOpts =
+      dbVillageOptions?.key === `${ward}|${selectedPlotBelongs || ""}`
+        ? dbVillageOptions.values
+        : [];
     const opts = selectedPlotBelongs === "F.P.No" ? (fpOpts ?? []) : regularOpts;
     const v = getSavePlotValues().villageName;
     const normalized = normalizeVillageForWard(ward, v);
@@ -1193,6 +1316,8 @@ export default function ProjectDetailsClient() {
     getSavePlotValues,
     fpTpsReady,
     fpTpsFromApi,
+    dbVillageOptions,
+    csCtsMappingLoaded,
   ]);
 
   // Survey / F.P. numbers: CS/CTS from local JSON; F.P.No from MapServer/13 (then JSON fallback)
@@ -1219,36 +1344,30 @@ export default function ProjectDetailsClient() {
       fetch(`/api/dp2034/map-query?${qs}`, { signal: ac.signal })
         .then((r) => r.json())
         .then((data: { values?: string[] }) => {
-          if (Array.isArray(data.values) && data.values.length > 0) {
-            setCtsNumbers(data.values);
-          } else {
-            const fallback = getSurveyNumbersForPlotFlowSync(
-              selectedWard as string,
-              selectedVillage as string,
-              "F.P.No"
-            );
-            setCtsNumbers(fallback);
-          }
+          const values = Array.isArray(data.values) ? data.values : [];
+          setCtsNumbers([...new Set([...values, ...selected])]);
         })
         .catch(() => {
-          setCtsNumbers(
-            getSurveyNumbersForPlotFlowSync(
-              selectedWard as string,
-              selectedVillage as string,
-              "F.P.No"
-            )
-          );
+          setCtsNumbers(selected.length > 0 ? [...new Set(selected)] : []);
         });
       return () => ac.abort();
     }
 
-    const numbers = getSurveyNumbersForPlotFlowSync(
-      selectedWard as string,
-      selectedVillage as string,
-      selectedPlotBelongs || ""
-    );
-    const merged = [...new Set([...numbers, ...selected])];
-    setCtsNumbers(merged.length > 0 ? merged : []);
+    let cancelled = false;
+    void fetchPlotDropdownOptions(supabase, {
+      level: "survey",
+      ward: String(selectedWard),
+      plotBelongsTo: selectedPlotBelongs || "",
+      villageName: String(selectedVillage),
+    }).then((fromDatabase) => {
+      if (cancelled) return;
+      const numbers = fromDatabase ?? [];
+      const merged = [...new Set([...numbers, ...selected])];
+      setCtsNumbers(merged.length > 0 ? merged : []);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [selectedVillage, selectedWard, selectedPlotBelongs, isInitialLoad, isEditMode, getSavePlotValues]);
 
   const onProjectSubmit = async (data: ProjectFormData) => {
@@ -1444,342 +1563,19 @@ export default function ProjectDetailsClient() {
   ];
 
   const plotBelongsOptions = plotBelongsOptionsForRegionAndWard(selectedRegion, selectedWard);
-  const regionOptions = ["City", "Western", "Eastern"];
-  const allZoneOptions = [
-    "Zone I",
-    "Zone II",
-    "Zone III",
-    "Zone IV",
-    "Zone V",
-    "Zone VI",
-    "Zone VII",
-  ];
-  // Ward options based on zone mapping
-  const wardOptionsMap: Record<string, string[]> = {
-    "Zone I": [
-      "A Ward",
-      "B Ward",
-      "C Ward",
-      "D Ward",
-      "E Ward",
-    ],
-    "Zone II": [
-      "F/N Ward",
-      "F/S Ward",
-      "G/N Ward",
-      "G/S Ward",
-    ],
-    "Zone III": [
-      "H/E Ward",
-      "H/W Ward",
-      "K/E Ward",
-    ],
-    "Zone IV": [
-      "K/W Ward",
-      "P/S Ward",
-      "P/N Ward",
-    ],
-    "Zone V": [
-      "L Ward",
-      "M/E Ward",
-      "M/W Ward",
-    ],
-    "Zone VI": [
-      "N Ward",
-      "S Ward",
-      "T Ward",
-    ],
-    "Zone VII": [
-      "R/N Ward",
-      "R/C Ward",
-      "R/S Ward",
-    ],
-  };
-  // Village options per ward (mapped from DP2034 API)
-  const villageOptionsByWard: Record<string, string[]> = {
-    "A Ward": [
-      "COLABA",
-      "FORT",
-    ],
-    "B Ward": [
-      "MANDVI",
-      "PRINCESS DOCK",
-    ],
-    "C Ward": [
-      "BHULESHWAR",
-      "FORT",
-      "GIRGAUM",
-    ],
-    "D Ward": [
-      "GIRGAUM",
-      "MALABAR HILL",
-      "TARDEO",
-    ],
-    "E Ward": [
-      "BYCULLA",
-      "MAZAGAON",
-    ],
-    "F/N Ward": [
-      "DADAR-NAIGAON",
-      "MATUNGA",
-      "SALT PAN",
-      "SION",
-    ],
-    "F/S Ward": [
-      "DADAR-NAIGAON",
-      "PAREL-SEWERI",
-    ],
-    "G/N Ward": [
-      "DHARAVI",
-      "MAHIM",
-      "PARIGHIKARI",
-    ],
-    "G/S Ward": [
-      "LOWER PAREL",
-      "MAHIM",
-      "MALABAR HILL",
-      "WORLI",
-    ],
-    "H/E Ward": [
-      "BANDRA-A",
-      "BANDRA-EAST",
-      "BANDRA-I",
-      "KOLEKALYAN",
-      "KOLEKALYAN UNIVERSITY",
-      "PARIGHIKARI",
-      "VILE PARLE",
-    ],
-    "H/W Ward": [
-      "BANDRA-A",
-      "BANDRA-B",
-      "BANDRA-C",
-      "BANDRA-D",
-      "BANDRA-E",
-      "BANDRA-F",
-      "BANDRA-G",
-      "BANDRA-H",
-      "JUHU",
-      "VILE PARLE",
-    ],
-    "K/E Ward": [
-      "ANDHERI",
-      "BANDIVALI",
-      "BAPNALA",
-      "BRAMHANWADA",
-      "CHAKALA",
-      "GUNDAVALI",
-      "ISMALIA",
-      "KOLEKALYAN",
-      "KONDIVATE",
-      "MAJAS",
-      "MAROL",
-      "MOGRA",
-      "MULGAON",
-      "PRAJAPUR",
-      "SAHAR",
-      "TUNGWE",
-      "VILE PARLE",
-      "VYARAVLI",
-    ],
-    "K/W Ward": [
-      "AMBIVALI",
-      "ANDHERI",
-      "BANDIVALI",
-      "BANDRA-G",
-      "JUHU",
-      "MADH",
-      "MAJAS",
-      "MOGRA",
-      "OSHIWARA",
-      "VERSOVA",
-      "VILE PARLE",
-    ],
-    "L Ward": [
-      "ASALPE",
-      "CHANDIVALI",
-      "CHEMBUR",
-      "KIROL",
-      "KOLEKALYAN",
-      "KURLA - 1",
-      "KURLA - 2",
-      "KURLA - 3",
-      "KURLA - 4",
-      "MAROL",
-      "MOHILI",
-      "PARIGHIKARI",
-      "PASPOLI",
-      "SAKI",
-      "TUNGWE",
-    ],
-    "M/E Ward": [
-      "ANIK",
-      "BORLA",
-      "DEONAR",
-      "MAHUL",
-      "MANDALE",
-      "MANKHURD",
-      "MARAVALI",
-      "TURBHE",
-      "WADHAVALI",
-    ],
-    "M/W Ward": [
-      "ANIK",
-      "BORLA",
-      "CHEMBUR",
-      "KIROL",
-      "MAHUL",
-      "MARAVALI",
-      "WADHAVALI",
-    ],
-    "N Ward": [
-      "ASALPE",
-      "CHANDIVALI",
-      "CHEMBUR",
-      "GHATKOPAR",
-      "GHATKOPAR KIROL",
-      "HARIYALI-E",
-      "HARIYALI-W",
-      "KIROL",
-      "POWAI",
-      "VIKHROLI",
-    ],
-    "P/N Ward": [
-      "AAKSE",
-      "AAREY",
-      "AKURLI",
-      "CHARKOP",
-      "CHINCHAVALI",
-      "DARAVALI",
-      "DINDOSHI",
-      "ERANGAL",
-      "KURAR",
-      "MADH",
-      "MALAD",
-      "MALAD-E",
-      "MALAD-NORTH",
-      "MALAD-SOUTH",
-      "MALVANI",
-      "MANORI",
-      "MARVE",
-      "PAHADI GOREGAON-E",
-      "PAHADI GOREGAON-W",
-      "VALNAI",
-      "WADHWAN",
-    ],
-    "P/S Ward": [
-      "AAREY",
-      "CHINCHAVALI",
-      "DINDOSHI",
-      "GOREGAON",
-      "MALAD-E",
-      "MALAD-SOUTH",
-      "MAROL MAROSHI",
-      "PAHADI EKSAR",
-      "PAHADI GOREGAON-E",
-      "PAHADI GOREGAON-W",
-      "SAAI",
-    ],
-    "R/N Ward": [
-      "BORIVALI",
-      "DAHISAR",
-      "EKSAR",
-      "MANDPESHWAR-M",
-      "MANDPESHWAR-N",
-      "MANDPESHWAR-S",
-    ],
-    "R/C Ward": [
-      "BORIVALI",
-      "CHARKOP",
-      "DAHISAR",
-      "EKSAR",
-      "GORAI",
-      "KANDIVALI",
-      "KANHERI",
-      "MAGATHANE",
-      "MANDPESHWAR-S",
-      "MANORI",
-      "POISAR",
-      "SHIMPAWALI",
-    ],
-    "R/S Ward": [
-      "AKURLI",
-      "CHARKOP",
-      "KANDIVALI",
-      "MAGATHANE",
-      "MALAD",
-      "MALAD-E",
-      "MALAD-NORTH",
-      "MALVANI",
-      "POISAR",
-      "VALNAI",
-      "WADHWAN",
-    ],
-    "S Ward": [
-      "BHANDUP-E",
-      "BHANDUP-W",
-      "CHANDIVALI",
-      "GHATKOPAR",
-      "HARIYALI-E",
-      "HARIYALI-W",
-      "KANJUR-E",
-      "KANJUR-W",
-      "KOPRI",
-      "MULUND-E",
-      "NAHUR",
-      "PASPOLI",
-      "POWAI",
-      "TIRANDAZ",
-      "TUNGWE",
-      "VIKHROLI",
-    ],
-    "T Ward": [
-      "BHANDUP-E",
-      "BHANDUP-W",
-      "GUNDHGAON",
-      "KLERABAD",
-      "MULUND-E",
-      "MULUND-W",
-      "NAHUR",
-      "SAAI",
-      "TULSI",
-    ],
-  };
-
-  /** CS/CTS: static ward list. F.P.No: TPS schemes from MapServer only (never use JSON village keys — those are CS/CTS). */
+  const regionOptions = dbRegionOptions ?? [];
+  /** Village/division options come from plot_dropdown_mapping. F.P.No TPS schemes come from the same table through /api/dp2034/map-query. */
+  const localVillageOptions =
+    dbVillageOptions?.key === `${selectedWard || ""}|${selectedPlotBelongs || ""}`
+      ? dbVillageOptions.values
+      : [];
   const villageDivisionOrTpsOptions =
     selectedPlotBelongs === "F.P.No" && selectedWard
       ? fpTpsReady && fpTpsFromApi !== null
         ? fpTpsFromApi
         : []
-      : (villageOptionsByWard[selectedWard as string] ?? []);
+      : localVillageOptions;
 
-  // Simple placeholder CTS lists for each ward so the CTS dropdown is never empty
-  const proposedCtsOptionsByWard: Record<string, string[]> = {
-    "A Ward": ["CTS-A1", "CTS-A2"],
-    "B Ward": ["CTS-B1", "CTS-B2"],
-    "C Ward": ["CTS-C1", "CTS-C2"],
-    "D Ward": ["CTS-D1", "CTS-D2"],
-    "E Ward": ["CTS-E1", "CTS-E2"],
-    "F/N Ward": ["CTS-FN1", "CTS-FN2"],
-    "F/S Ward": ["CTS-FS1", "CTS-FS2"],
-    "G/N Ward": ["CTS-GN1", "CTS-GN2"],
-    "G/S Ward": ["CTS-GS1", "CTS-GS2"],
-    "L Ward": ["CTS-L1", "CTS-L2"],
-    "M/E Ward": ["CTS-ME1", "CTS-ME2"],
-    "M/W Ward": ["CTS-MW1", "CTS-MW2"],
-    "N Ward": ["CTS-N1", "CTS-N2"],
-    "S Ward": ["CTS-S1", "CTS-S2"],
-    "T Ward": ["CTS-T1", "CTS-T2"],
-    "H/E Ward": ["CTS-HE1", "CTS-HE2"],
-    "H/W Ward": ["CTS-HW1", "CTS-HW2"],
-    "K/E Ward": ["CTS-KE1", "CTS-KE2"],
-    "K/W Ward": ["CTS-KW1", "CTS-KW2"],
-    "P/N Ward": ["CTS-PN1", "CTS-PN2"],
-    "P/S Ward": ["CTS-PS1", "CTS-PS2"],
-    "R/C Ward": ["CTS-RC1", "CTS-RC2"],
-    "R/N Ward": ["CTS-RN1", "CTS-RN2"],
-    "R/S Ward": ["CTS-RS1", "CTS-RS2"],
-  };
   const plotTypeOptions = ["Select", "Corner Plot", "Regular Plot", "Narrow Plot"];
   const dpZoneLabelMap: Record<string, string> = {
     "1": "Residential Zone (R)",
@@ -2085,7 +1881,11 @@ export default function ProjectDetailsClient() {
                   <CustomSelect
                     value={watchSavePlot("ward") || ""}
                     onChange={(val) => setSavePlotValue("ward", val, { shouldValidate: true })}
-                    options={(wardOptionsMap[selectedZone as string] ?? []).map((option) => ({ value: option, label: option }))}
+                    options={(
+                      dbWardOptions?.key === `${selectedRegion || ""}|${selectedZone || ""}`
+                        ? dbWardOptions.values
+                        : []
+                    ).map((option) => ({ value: option, label: option }))}
                     placeholder="----- Select Ward -----"
                     disabled={!selectedZone}
                   />
