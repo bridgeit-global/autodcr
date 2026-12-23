@@ -1,7 +1,6 @@
 /** Shared consultant registration helpers for partial create, lookup, and resume. */
 
 import { getAppBaseUrl } from "@/app/utils/applicationDeepLink";
-
 export const NEW_USER_SENTINEL = "__new_user__";
 
 /** Metadata keys for invite completion link (hash stored, never raw token). */
@@ -216,6 +215,12 @@ export type PartialConsultantPayload = {
   addressLine1: string;
   addressLine2?: string;
   addressLine3?: string;
+  aadhaarNo?: string;
+  dateOfBirth?: string;
+  occupation?: string;
+  residentialAddressLine1?: string;
+  residentialAddressLine2?: string;
+  residentialAddressLine3?: string;
   registrationDate: string;
   coaRegNo?: string;
   coaExpiryDate?: string;
@@ -271,6 +276,17 @@ export function buildPartialConsultantMetadata(
     address_line1: data.addressLine1 || null,
     address_line2: data.addressLine2 || null,
     address_line3: data.addressLine3 || null,
+    aadhaar_no: data.aadhaarNo?.trim() || null,
+    date_of_birth: data.dateOfBirth?.trim() || null,
+    occupation: data.occupation?.trim() || null,
+    residential_address_line1: data.residentialAddressLine1?.trim() || null,
+    residential_address_line2: data.residentialAddressLine2?.trim() || null,
+    residential_address_line3: data.residentialAddressLine3?.trim() || null,
+    residential_address:
+      [data.residentialAddressLine1, data.residentialAddressLine2, data.residentialAddressLine3]
+        .map((line) => line?.trim() || "")
+        .filter(Boolean)
+        .join("\n") || null,
     alternate_phone: data.alternatePhone || null,
     pan: data.pan || null,
     registration_date: data.registrationDate,
@@ -338,6 +354,32 @@ export function buildPartialConsultantMetadata(
   return base;
 }
 
+export function residentialAddressLinesFromMetadata(
+  meta: Record<string, unknown>
+): Record<string, string> {
+  const line1 = String(meta.residential_address_line1 || "");
+  const line2 = String(meta.residential_address_line2 || "");
+  const line3 = String(meta.residential_address_line3 || "");
+  if (line1.trim() || line2.trim() || line3.trim()) {
+    return {
+      residentialAddressLine1: line1,
+      residentialAddressLine2: line2,
+      residentialAddressLine3: line3,
+    };
+  }
+  const saved = String(meta.residential_address || "");
+  const parts = saved.includes("\n")
+    ? saved.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+    : saved.trim()
+      ? [saved.trim()]
+      : [];
+  return {
+    residentialAddressLine1: parts[0] || "",
+    residentialAddressLine2: parts[1] || "",
+    residentialAddressLine3: parts.slice(2).join(" "),
+  };
+}
+
 /** Map stored metadata back into form field keys for resume prefilling. */
 export function metadataToFormFields(
   meta: Record<string, unknown>
@@ -357,6 +399,10 @@ export function metadataToFormFields(
     addressLine1: String(meta.address_line1 || ""),
     addressLine2: String(meta.address_line2 || ""),
     addressLine3: String(meta.address_line3 || ""),
+    aadhaarNo: String(meta.aadhaar_no || meta.aadhar_no || ""),
+    dateOfBirth: String(meta.date_of_birth || "").slice(0, 10),
+    occupation: String(meta.occupation || ""),
+    ...residentialAddressLinesFromMetadata(meta),
     registrationDate: String(meta.registration_date || ""),
     coaRegNo: String(meta.coa_reg_no || ""),
     coaExpiryDate: String(meta.coa_expiry_date || ""),

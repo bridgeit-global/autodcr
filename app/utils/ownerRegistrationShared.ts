@@ -4,6 +4,7 @@ import {
   getRegistrationCompleteness,
   normalizePhone,
   normalizeRegNo,
+  residentialAddressLinesFromMetadata,
 } from "@/app/utils/consultantRegistrationShared";
 import {
   isValidEntitySignerForType,
@@ -203,6 +204,12 @@ export type PartialOwnerPayload = {
   addressLine1: string;
   addressLine2?: string;
   addressLine3?: string;
+  aadhaarNo?: string;
+  dateOfBirth?: string;
+  occupation?: string;
+  residentialAddressLine1?: string;
+  residentialAddressLine2?: string;
+  residentialAddressLine3?: string;
   fullNameProprietor?: string;
   proprietorshipRegistrationNo?: string;
   proprietorshipRegistrationDate?: string;
@@ -277,6 +284,17 @@ export function buildPartialOwnerMetadata(
     gst_no: data.gstNo || null,
     alternate_phone: data.alternatePhone || null,
     pan: data.pan || null,
+    aadhaar_no: data.aadhaarNo?.trim() || null,
+    date_of_birth: data.dateOfBirth?.trim() || null,
+    occupation: data.occupation?.trim() || null,
+    residential_address_line1: data.residentialAddressLine1?.trim() || null,
+    residential_address_line2: data.residentialAddressLine2?.trim() || null,
+    residential_address_line3: data.residentialAddressLine3?.trim() || null,
+    residential_address:
+      [data.residentialAddressLine1, data.residentialAddressLine2, data.residentialAddressLine3]
+        .map((line) => line?.trim() || "")
+        .filter(Boolean)
+        .join("\n") || null,
     registration_status: "incomplete",
     status: "pending",
     ...(data.letterheadUrl ? { letterhead_url: data.letterheadUrl } : {}),
@@ -387,6 +405,11 @@ export function ownerMetadataToFormFields(
     addressLine1: String(meta.address_line1 || ""),
     addressLine2: String(meta.address_line2 || ""),
     addressLine3: String(meta.address_line3 || ""),
+    aadhaarNo: String(meta.aadhaar_no || meta.aadhar_no || ""),
+    dateOfBirth: String(meta.date_of_birth || "").slice(0, 10),
+    occupation: String(meta.occupation || ""),
+    ...residentialAddressLinesFromMetadata(meta),
+    residentialAddress: String(meta.residential_address || ""),
     fullNameProprietor: String(meta.full_name_proprietor || ""),
     proprietorshipRegistrationNo: String(meta.proprietorship_registration_no || ""),
     proprietorshipRegistrationDate: String(meta.proprietorship_registration_date || ""),

@@ -307,6 +307,11 @@ I hereby declare that I have read, understood, and agree to comply with all the 
     addressLine1: "",
     addressLine2: "",
     addressLine3: "",
+    dateOfBirth: "",
+    occupation: "",
+    residentialAddressLine1: "",
+    residentialAddressLine2: "",
+    residentialAddressLine3: "",
     gstNo: "",
     authorizedSignatoryPhotoFile: null as File | null,
     authorizedSignatorySignatureFile: null as File | null,
@@ -1879,6 +1884,16 @@ I hereby declare that I have read, understood, and agree to comply with all the 
             alternate_phone: formData.alternatePhone || null,
             pan: formData.pan || null,
             aadhaar_no: formData.aadhaarNo || null,
+            date_of_birth: formData.dateOfBirth || null,
+            occupation: formData.occupation.trim() || null,
+            residential_address_line1: formData.residentialAddressLine1.trim() || null,
+            residential_address_line2: formData.residentialAddressLine2.trim() || null,
+            residential_address_line3: formData.residentialAddressLine3.trim() || null,
+            residential_address:
+              [formData.residentialAddressLine1, formData.residentialAddressLine2, formData.residentialAddressLine3]
+                .map((line) => line.trim())
+                .filter(Boolean)
+                .join("\n") || null,
             authorized_signatory_photo_url: authorizedSignatoryPhotoUrl,
             authorized_signatory_signature_url: authorizedSignatorySignatureUrl,
           aadhaar_card_url: aadhaarCardUrl,
@@ -2574,25 +2589,10 @@ I hereby declare that I have read, understood, and agree to comply with all the 
                   )}
                 </div>
 
-                <div>
-                  <label className="mb-1.5 block text-sm font-medium text-gray-800">
-                    Aadhaar Number
-                  </label>
-                  <input
-                    value={formData.aadhaarNo}
-                    onChange={(e) => handleInputChange("aadhaarNo", e.target.value)}
-                    className="h-11 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-colors hover:border-gray-300 focus:border-brand-blue focus:bg-white focus:ring-2 focus:ring-brand-blue/20"
-                    placeholder="XXXX XXXX XXXX"
-                  />
-                  {errors.aadhaarNo && (
-                    <p className="text-xs text-red-600 mt-1">{errors.aadhaarNo}</p>
-                  )}
-                </div>
-
                 {/* Row 5 */}
                 <div className="md:col-span-2">
                   <label className="mb-1.5 block text-sm font-medium text-gray-800">
-                    Address Line 1 <span className="text-red-600 font-bold">*</span>
+                    Office Address Line 1 <span className="text-red-600 font-bold">*</span>
                   </label>
                   <input
                     value={formData.addressLine1}
@@ -2605,9 +2605,9 @@ I hereby declare that I have read, understood, and agree to comply with all the 
                   )}
                 </div>
 
-                <div className="md:col-span-2">
+                <div>
                   <label className="mb-1.5 block text-sm font-medium text-gray-800">
-                    Address Line 2
+                    Office Address Line 2
                   </label>
                   <input
                     value={formData.addressLine2}
@@ -2617,9 +2617,9 @@ I hereby declare that I have read, understood, and agree to comply with all the 
                   />
                 </div>
 
-                <div className="md:col-span-2">
+                <div>
                   <label className="mb-1.5 block text-sm font-medium text-gray-800">
-                    Address Line 3
+                    Office Address Line 3
                   </label>
                   <input
                     value={formData.addressLine3}
@@ -2629,6 +2629,83 @@ I hereby declare that I have read, understood, and agree to comply with all the 
                   />
                 </div>
             </fieldset>
+
+            <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-gray-800">
+                  Aadhaar Number
+                </label>
+                <input
+                  value={formData.aadhaarNo}
+                  onChange={(e) => handleInputChange("aadhaarNo", e.target.value)}
+                  className="h-11 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-colors hover:border-gray-300 focus:border-brand-blue focus:bg-white focus:ring-2 focus:ring-brand-blue/20"
+                  placeholder="XXXX XXXX XXXX"
+                />
+                {errors.aadhaarNo && (
+                  <p className="text-xs text-red-600 mt-1">{errors.aadhaarNo}</p>
+                )}
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-gray-800">
+                  Date of Birth
+                </label>
+                <input
+                  type="date"
+                  value={formData.dateOfBirth}
+                  onChange={(e) => handleInputChange("dateOfBirth", e.target.value)}
+                  className="h-11 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-colors hover:border-gray-300 focus:border-brand-blue focus:bg-white focus:ring-2 focus:ring-brand-blue/20"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-gray-800">
+                  Occupation
+                </label>
+                <input
+                  value={formData.occupation}
+                  onChange={(e) => handleInputChange("occupation", e.target.value)}
+                  className="h-11 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-colors hover:border-gray-300 focus:border-brand-blue focus:bg-white focus:ring-2 focus:ring-brand-blue/20"
+                  placeholder="Enter Occupation"
+                />
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="mb-1.5 block text-sm font-medium text-gray-800">
+                  Residential Address Line 1
+                </label>
+                <input
+                  value={formData.residentialAddressLine1}
+                  onChange={(e) => handleInputChange("residentialAddressLine1", e.target.value)}
+                  className="h-11 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-colors hover:border-gray-300 focus:border-brand-blue focus:bg-white focus:ring-2 focus:ring-brand-blue/20"
+                  placeholder="Building / Street / Area"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-gray-800">
+                  Residential Address Line 2
+                </label>
+                <input
+                  value={formData.residentialAddressLine2}
+                  onChange={(e) => handleInputChange("residentialAddressLine2", e.target.value)}
+                  className="h-11 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-colors hover:border-gray-300 focus:border-brand-blue focus:bg-white focus:ring-2 focus:ring-brand-blue/20"
+                  placeholder="Landmark / Locality"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-gray-800">
+                  Residential Address Line 3
+                </label>
+                <input
+                  value={formData.residentialAddressLine3}
+                  onChange={(e) => handleInputChange("residentialAddressLine3", e.target.value)}
+                  className="h-11 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-colors hover:border-gray-300 focus:border-brand-blue focus:bg-white focus:ring-2 focus:ring-brand-blue/20"
+                  placeholder="Additional details (optional)"
+                />
+              </div>
+            </div>
           </div>
 
         {/* Registration Numbers Section - Dynamic based on Consultant Type */}

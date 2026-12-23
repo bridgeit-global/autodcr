@@ -184,6 +184,24 @@ export function resolveOwnerSignatoryDesignationForPrint(opts: {
   return entityTypeToSignatoryDesignation(entityType);
 }
 
+/**
+ * Label for the person row on Personal Identification Information.
+ * Uses the same entity_type / entity_signer mapping as owner applications.
+ * Individual owners are labelled "Owner".
+ */
+export function personalIdentificationDesignationFromMeta(
+  meta: Record<string, unknown> | null | undefined
+): string {
+  const entityType = pickEntityTypeFromUserMeta(meta);
+  if (entityType.trim().toLowerCase() === "individual") return "Owner";
+  return (
+    resolveOwnerSignatoryDesignationForPrint({
+      entityType,
+      entitySigner: pickEntitySignerFromMeta(meta),
+    }) || "Name of Person"
+  );
+}
+
 export type ApplicantRosterJson = { applicants: Record<string, unknown>[] };
 
 /** Canonical applicant row for public.applicants.applicant_details (includes address_line1–3). */

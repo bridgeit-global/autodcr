@@ -17,6 +17,13 @@ import {
   reapplyApplicantAddressLayoutOnFieldMap,
 } from "@/app/utils/addressLinePreviewLayout";
 import { enrichConsultantAppointmentFields } from "@/app/utils/enrichConsultantAppointmentFields";
+import { normalizeSalutation } from "@/app/utils/personSalutation";
+import { personalIdentificationDesignationFromMeta } from "@/app/utils/applicantRecordFields";
+import {
+  applyPersonalIdentificationMetadata,
+  isPersonalIdentificationHtml,
+  renderPersonalIdentificationFields,
+} from "@/app/utils/personalIdentificationFields";
 import {
   applyRepeatableTokenGridRowCountsFromPreviewFields,
   catalogDocumentShowsLetterhead,
@@ -162,6 +169,131 @@ async function fillArchitectContactFieldsFromProject(
   } catch (err) {
     console.warn("[application-preview-html] architect contact fill failed:", err);
     return fields;
+  }
+}
+
+/**
+ * Fill {{SALUTATION}} from raw_user_meta_data of the user linked to this project
+ * (`projects.user_id`), the same account whose profile supplies the person's details.
+ */
+async function fillSalutationFromApplicantMetadata(
+  fields: Record<string, string | undefined>,
+  projectId: string | undefined,
+  html: string
+): Promise<Record<string, string | undefined>> {
+  if (!html.includes("{{SALUTATION}}") || !projectId?.trim() || !supabaseUrl || !supabaseServiceRoleKey) {
+    return fields;
+  }
+  try {
+    const admin = createClient(supabaseUrl, supabaseServiceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data: project } = await admin
+      .from("projects")
+      .select("user_id")
+      .eq("id", projectId.trim())
+      .maybeSingle();
+    const userId = String(project?.user_id ?? "").trim();
+    let salutation = "";
+    if (userId) {
+      const { data: userData } = await admin.auth.admin.getUserById(userId);
+      const meta = (userData.user?.user_metadata || {}) as Record<string, unknown>;
+      salutation = normalizeSalutation(meta.salutation);
+    }
+    return {
+      ...fields,
+      "{{SALUTATION}}": salutation,
+      SALUTATION: salutation,
+    };
+  } catch (err) {
+    console.warn("[application-preview-html] salutation fill failed:", err);
+    return fields;
+  }
+}
+
+function isPersonalIdentificationTemplate(html: string): boolean {
+  return (
+    html.includes("PERSONAL IDENTIFICATION INFORMATION") &&
+    html.includes('class="photo-box"')
+  );
+}
+
+async function loadProjectUserMetadata(
+  projectId: string
+): Promise<Record<string, unknown> | null> {
+  if (!supabaseUrl || !supabaseServiceRoleKey) return null;
+  const admin = createClient(supabaseUrl, supabaseServiceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data: project } = await admin
+    .from("projects")
+    .select("user_id")
+    .eq("id", projectId.trim())
+    .maybeSingle();
+  const userId = String(project?.user_id ?? "").trim();
+  if (!userId) return null;
+  const { data: userData } = await admin.auth.admin.getUserById(userId);
+  return (userData.user?.user_metadata || {}) as Record<string, unknown>;
+}
+
+/** {{SIGNATORY_DESIGNATION}} from the linked user's entity_type / entity_signer mapping. */
+async function fillPersonalIdentificationDesignation(
+  fields: Record<string, string | undefined>,
+  projectId: string | undefined,
+  html: string
+): Promise<Record<string, string | undefined>> {
+  if (!html.includes("{{SIGNATORY_DESIGNATION}}") || !projectId?.trim()) {
+    return fields;
+  }
+  try {
+    const meta = await loadProjectUserMetadata(projectId);
+    const mapped = personalIdentificationDesignationFromMeta(meta);
+    const designation =
+      mapped === "Name of Person" && !isPersonalIdentificationTemplate(html) ? "" : mapped;
+    return {
+      ...fields,
+      "{{SIGNATORY_DESIGNATION}}": designation,
+      SIGNATORY_DESIGNATION: designation,
+    };
+  } catch (err) {
+    console.warn("[application-preview-html] designation fill failed:", err);
+    return fields;
+  }
+}
+
+/** PII identity and address fields from raw_user_meta_data of projects.user_id. */
+async function fillPersonalIdentificationFields(
+  fields: Record<string, string | undefined>,
+  projectId: string | undefined,
+  html: string
+): Promise<Record<string, string | undefined>> {
+  if (!isPersonalIdentificationHtml(html) || !projectId?.trim()) return fields;
+  try {
+    const meta = await loadProjectUserMetadata(projectId);
+    return applyPersonalIdentificationMetadata(fields, meta);
+  } catch (err) {
+    console.warn("[application-preview-html] identification fields fill failed:", err);
+    return applyPersonalIdentificationMetadata(fields, null);
+  }
+}
+
+/** Profile photo on Personal Identification Information, from authorized_signatory_photo_url. */
+async function fillPersonalIdentificationPhoto(
+  html: string,
+  projectId: string | undefined
+): Promise<string> {
+  if (!isPersonalIdentificationTemplate(html) || !projectId?.trim()) return html;
+  try {
+    const meta = await loadProjectUserMetadata(projectId);
+    const photoUrl = String(meta?.authorized_signatory_photo_url ?? "").trim();
+    if (!/^https?:\/\//i.test(photoUrl)) return html;
+    return html.replace(
+      /(<div class="photo-box"[^>]*>)\s*Photo\s*(<\/div>)/,
+      `$1<img src="${escapeHtml(photoUrl)}" alt="Photo" />$2`
+    );
+  } catch (err) {
+    console.warn("[application-preview-html] photo fill failed:", err);
+    return html;
   }
 }
 
@@ -979,6 +1111,16 @@ export async function POST(request: NextRequest) {
       fieldsForTemplate,
       body.projectId
     );
+    fieldsForTemplate = await fillSalutationFromApplicantMetadata(
+      fieldsForTemplate,
+      body.projectId,
+      mergedHtml
+    );
+    fieldsForTemplate = await fillPersonalIdentificationDesignation(
+      fieldsForTemplate,
+      body.projectId,
+      mergedHtml
+    );
     if (!showLetterhead) {
       fieldsForTemplate = omitLetterheadTemplateFields(fieldsForTemplate);
     }
@@ -994,6 +1136,10 @@ export async function POST(request: NextRequest) {
       fieldsForReplace[key] = value;
     }
     reapplyApplicantAddressLayoutOnFieldMap(fieldsForReplace);
+    Object.assign(
+      fieldsForReplace,
+      await fillPersonalIdentificationFields(fieldsForReplace, body.projectId, mergedHtml)
+    );
 
     let finalHtml = finalizeHtmlAddressLines(
       removeEmptyAddressParagraphs(
@@ -1002,6 +1148,18 @@ export async function POST(request: NextRequest) {
         )
       )
     );
+    // Optional salutation: if the linked user's metadata has none, leave the space blank.
+    if (mergedHtml.includes("{{SALUTATION}}") && !String(fieldsForReplace["{{SALUTATION}}"] ?? "").trim()) {
+      finalHtml = finalHtml.replace(/\{\{SALUTATION\}\}\s*/g, "");
+    }
+    if (
+      mergedHtml.includes("{{SIGNATORY_DESIGNATION}}") &&
+      !String(fieldsForReplace["{{SIGNATORY_DESIGNATION}}"] ?? "").trim()
+    ) {
+      finalHtml = finalHtml.replace(/\{\{SIGNATORY_DESIGNATION\}\},?\s*/g, "");
+    }
+    finalHtml = renderPersonalIdentificationFields(finalHtml, fieldsForReplace);
+    finalHtml = await fillPersonalIdentificationPhoto(finalHtml, body.projectId);
 
     const letterheadUrl = showLetterhead
       ? pickLetterheadUrlFromPreviewFields(fieldsForTemplate)
