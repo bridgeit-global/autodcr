@@ -1158,6 +1158,18 @@ export async function POST(request: NextRequest) {
     ) {
       finalHtml = finalHtml.replace(/\{\{SIGNATORY_DESIGNATION\}\},?\s*/g, "");
     }
+    if (
+      mergedHtml.includes("{{CONSULTANT_FIRM}}") &&
+      !String(fieldsForReplace["{{CONSULTANT_FIRM}}"] ?? "").trim()
+    ) {
+      finalHtml = finalHtml
+        .replace(
+          /<p[^>]*>\s*For\s*<span[^>]*>\s*\{\{CONSULTANT_FIRM\}\}\s*<\/span>\s*,?\s*<\/p>/gi,
+          ""
+        )
+        .replace(/<span[^>]*>\s*\{\{CONSULTANT_FIRM\}\}\s*<\/span>\s*<br\s*\/?>/gi, "")
+        .replace(/\{\{CONSULTANT_FIRM\}\},?\s*/g, "");
+    }
     finalHtml = renderPersonalIdentificationFields(finalHtml, fieldsForReplace);
     finalHtml = await fillPersonalIdentificationPhoto(finalHtml, body.projectId);
 
