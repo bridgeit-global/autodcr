@@ -507,12 +507,12 @@ export function mapApplicationPreviewFields(
   const isFireConsultantLetter = templateType === "Fire Safety Consultant";
   const fireBrigadeAddress = isFireConsultantLetter
     ? resolveFireBrigadeOffice(
-        savePlot.ward,
-        selectOfficesForAuthority(
-          source.fireConsultantOfficesByKey,
-          savePlot.planningAuthority
-        )
+      savePlot.ward,
+      selectOfficesForAuthority(
+        source.fireConsultantOfficesByKey,
+        savePlot.planningAuthority
       )
+    )
     : undefined;
 
   return {
@@ -542,11 +542,11 @@ export function mapApplicationPreviewFields(
       : formatCoaExpiryDisplay(source.coaExpiryDate) || "-",
     ...(fireBrigadeAddress
       ? {
-          CorrespondenceOfficerName: fireBrigadeAddress.officerName,
-          CorrespondenceLine1: fireBrigadeAddress.line1,
-          CorrespondenceLine2: fireBrigadeAddress.line2,
-          CorrespondenceLine3: fireBrigadeAddress.line3,
-        }
+        CorrespondenceOfficerName: fireBrigadeAddress.officerName,
+        CorrespondenceLine1: fireBrigadeAddress.line1,
+        CorrespondenceLine2: fireBrigadeAddress.line2,
+        CorrespondenceLine3: fireBrigadeAddress.line3,
+      }
       : {}),
     // TODO: Map final backend fields once mapping contract is finalized:
     // - project_Proposal_Number
@@ -794,7 +794,7 @@ export function mapToPdfFieldValues(
     architectApplicant?.entity_name,
     architectApplicant?.entityName,
     architectFromApplicant.company,
-    source?.consultantCompanyName
+    isArchitectAppointmentLetter ? source?.consultantCompanyName : ""
   );
 
   const clientCompanyDesignation = source?.clientCompanyDesignation?.trim() || "";
@@ -818,19 +818,19 @@ export function mapToPdfFieldValues(
   );
   const buildingProposalAddressFormatted = buildingProposalAddressRaw
     ? formatAddressLinesForLetterDisplay(
-        buildingProposalAddressRaw.line1,
-        buildingProposalAddressRaw.line2,
-        buildingProposalAddressRaw.line3
-      )
+      buildingProposalAddressRaw.line1,
+      buildingProposalAddressRaw.line2,
+      buildingProposalAddressRaw.line3
+    )
     : null;
   let buildingProposalAddress = buildingProposalAddressFormatted
     ? {
-        officerName: buildingProposalAddressRaw!.officerName,
-        organisation: buildingProposalAddressRaw!.organisation,
-        line1: buildingProposalAddressFormatted.line1,
-        line2: buildingProposalAddressFormatted.line2,
-        line3: buildingProposalAddressFormatted.line3,
-      }
+      officerName: buildingProposalAddressRaw!.officerName,
+      organisation: buildingProposalAddressRaw!.organisation,
+      line1: buildingProposalAddressFormatted.line1,
+      line2: buildingProposalAddressFormatted.line2,
+      line3: buildingProposalAddressFormatted.line3,
+    }
     : undefined;
   const regionForBuildingProposalDesignation = resolveBuildingProposalRegion(
     regionForProjectToken,
@@ -843,8 +843,8 @@ export function mapToPdfFieldValues(
     regionForBuildingProposalDesignation === "eastern"
       ? "E. S.,"
       : ["western", "western suburb i", "western suburb ii"].includes(
-            regionForBuildingProposalDesignation
-          )
+        regionForBuildingProposalDesignation
+      )
         ? "W. S.,"
         : "";
   let buildingProposalBaseDesignation =
@@ -865,11 +865,11 @@ export function mapToPdfFieldValues(
   // from `officer_name` — no "O/o The Dy. Ch. Eng. (B.P.)" / zone suffix line.
   const authorityOfficerName =
     buildingProposalAddressRaw &&
-    buildingProposalAddressRaw.authority !== CORRESPONDENCE_AUTHORITY_ALL
+      buildingProposalAddressRaw.authority !== CORRESPONDENCE_AUTHORITY_ALL
       ? applyWardToOfficerName(
-          buildingProposalAddressRaw.officerName,
-          wardForProjectToken
-        ).trim()
+        buildingProposalAddressRaw.officerName,
+        wardForProjectToken
+      ).trim()
       : "";
   if (authorityOfficerName) {
     buildingProposalBaseDesignation = authorityOfficerName;
@@ -889,10 +889,10 @@ export function mapToPdfFieldValues(
   );
   const fireBrigadeAddressFormatted = fireBrigadeAddressRaw
     ? formatAddressLinesForLetterDisplay(
-        fireBrigadeAddressRaw.line1,
-        fireBrigadeAddressRaw.line2,
-        fireBrigadeAddressRaw.line3
-      )
+      fireBrigadeAddressRaw.line1,
+      fireBrigadeAddressRaw.line2,
+      fireBrigadeAddressRaw.line3
+    )
     : null;
 
   if (isFireConsultantLetter && fireBrigadeAddressRaw) {
@@ -1032,9 +1032,9 @@ export function mapToPdfFieldValues(
     "{{BP_ADDRESS_LINE_3}}": buildingProposalAddress?.line3 || "",
     "{{BP_OFFICER_NAME}}": buildingProposalAddress?.officerName
       ? applyWardToOfficerName(
-          buildingProposalAddress.officerName,
-          wardForProjectToken
-        )
+        buildingProposalAddress.officerName,
+        wardForProjectToken
+      )
       : "",
     // Fire Brigade To-block (Provisional Fire NOC and other Fire department HTML).
     "{{FIRE_OFFICER_NAME}}": fireBrigadeAddressRaw?.officerName?.trim() || "",
@@ -1493,9 +1493,9 @@ function mountHtmlIntoHiddenHost(html: string): HTMLDivElement {
 // Cache the dynamic imports so the second preview pays zero module-load cost.
 let cachedPdfDeps:
   | Promise<{
-      html2canvas: typeof import("html2canvas").default;
-      JsPdfCtor: typeof import("jspdf").jsPDF;
-    }>
+    html2canvas: typeof import("html2canvas").default;
+    JsPdfCtor: typeof import("jspdf").jsPDF;
+  }>
   | null = null;
 
 function loadPdfDeps() {
@@ -1664,10 +1664,10 @@ async function rasterizeDomRootToPdfBlob(
         img.complete && img.naturalWidth > 0
           ? Promise.resolve()
           : new Promise<void>((resolve) => {
-              const done = () => resolve();
-              img.addEventListener("load", done, { once: true });
-              img.addEventListener("error", done, { once: true });
-            })
+            const done = () => resolve();
+            img.addEventListener("load", done, { once: true });
+            img.addEventListener("error", done, { once: true });
+          })
     )
   );
 
@@ -1686,13 +1686,13 @@ async function rasterizeDomRootToPdfBlob(
     letterRendering: false,
     ...(highFidelity
       ? {
-          onclone: (clonedDoc: Document) => {
-            const b = clonedDoc.body;
-            if (!b) return;
-            b.style.setProperty("-webkit-font-smoothing", "antialiased");
-            b.style.setProperty("-moz-osx-font-smoothing", "grayscale");
-          },
-        }
+        onclone: (clonedDoc: Document) => {
+          const b = clonedDoc.body;
+          if (!b) return;
+          b.style.setProperty("-webkit-font-smoothing", "antialiased");
+          b.style.setProperty("-moz-osx-font-smoothing", "grayscale");
+        },
+      }
       : {}),
   } as Parameters<typeof html2canvas>[1]);
 
@@ -2383,6 +2383,7 @@ function injectPaginatedStyles(
   const isFormGridSheet = /\bform-grid\b/i.test(html);
   html = neutralizeSharedAtPageRules(html);
   const metaHtml = htmlMarkupForLayoutDetection(html);
+  const isStampPaperSheet = /\bstamp-paper-top\b/i.test(metaHtml);
   const letterheadUrl = showLetterhead
     ? resolveLetterheadUrlFromHtml(html, ownerLetterheadUrl)
     : "";
@@ -2479,15 +2480,15 @@ function injectPaginatedStyles(
       ? "40pt"
       : isAcceptanceLetter
         ? // Clear gold footer; custom inset is capped separately for acceptance.
-          "28pt"
-      : useArchitectLayout
-        ? "56pt"
-        : letterLayout
-          ? "64pt"
-          : isLetterheadedForm
-            ? // Clear letterhead footer; do not over-reserve (orphans Valid/Date on page 2).
+        "28pt"
+        : useArchitectLayout
+          ? "56pt"
+          : letterLayout
+            ? "64pt"
+            : isLetterheadedForm
+              ? // Clear letterhead footer; do not over-reserve (orphans Valid/Date on page 2).
               "58pt"
-            : "56pt";
+              : "56pt";
   /* Clear strip under shortened letterhead — page # lives here (not tied to bottomPct). */
   const letterheadPageNumStrip =
     isAuthorityAppointmentLetter || useLetterheadFirstPageClearance ? "16pt" : "18pt";
@@ -2525,16 +2526,23 @@ function injectPaginatedStyles(
   const effectivePageMarginTopFirst = useLetterheadFirstPageClearance
     ? "115pt"
     : pageMarginTopFirst;
-  let pageMarginLeft =
-    isFormGridSheet && !reserveLetterheadChrome
+  /* Stamp-paper sheets (no letterhead): symmetric left/right margins.
+     Height / .stamp-paper-top stays untouched. */
+  const stampPaperMarginLeft = "35mm";
+  const stampPaperMarginRight = "35mm";
+  const useStampPaperMargins = isStampPaperSheet && !reserveLetterheadChrome;
+  let pageMarginLeft = useStampPaperMargins
+    ? stampPaperMarginLeft
+    : isFormGridSheet && !reserveLetterheadChrome
       ? formGridMarginLeft
       : useArchitectLayout
         ? "36pt"
         : letterLayout
           ? "56pt"
           : "18pt";
-  let pageMarginRight =
-    isFormGridSheet && !reserveLetterheadChrome
+  let pageMarginRight = useStampPaperMargins
+    ? stampPaperMarginRight
+    : isFormGridSheet && !reserveLetterheadChrome
       ? formGridMarginRight
       : useArchitectLayout
         ? "30pt"
@@ -2542,7 +2550,7 @@ function injectPaginatedStyles(
           ? "42pt"
           : "18pt";
   let contentPaddingLeft =
-    isFormGridSheet && !reserveLetterheadChrome
+    useStampPaperMargins || (isFormGridSheet && !reserveLetterheadChrome)
       ? "0"
       : useArchitectLayout
         ? "36pt"
@@ -2550,7 +2558,7 @@ function injectPaginatedStyles(
           ? "56pt"
           : "18pt";
   let contentPaddingRight =
-    isFormGridSheet && !reserveLetterheadChrome
+    useStampPaperMargins || (isFormGridSheet && !reserveLetterheadChrome)
       ? "0"
       : useArchitectLayout
         ? "30pt"
@@ -2846,6 +2854,10 @@ function injectPaginatedStyles(
     padding-bottom: 0 !important;
     line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
+  .pagedjs_page_content .label-value-table.consultant-details td.field-label {
+    text-align: left !important;
+    text-align-last: left !important;
+  }
   /* Full-width wrapper so nested C.C. can flush left; signature bits stay right. */
   .pagedjs_page_content .owner-signature {
     margin-top: 12pt !important;
@@ -2951,8 +2963,7 @@ ${applicationLetterTypographyRootCss()}
     margin-top: 0 !important;
     min-height: 0 !important;
   }
-  ${
-    hasAcceptanceClosing
+  ${hasAcceptanceClosing
       ? `
   /*
    * Acceptance: MUST run before Paged.js measures. Rules under
@@ -3012,9 +3023,8 @@ ${applicationLetterTypographyRootCss()}
   }
   `
       : ""
-  }
-  ${
-    letterLayout
+    }
+  ${letterLayout
       ? ""
       : `
   /*
@@ -3067,7 +3077,7 @@ ${applicationLetterTypographyRootCss()}
     page-break-before: avoid !important;
   }
   `
-  }
+    }
 
   /* Letterhead-safe A4 content frame.
      Reserve top/footer zones so flowing content does not overlap the printed
@@ -3284,8 +3294,7 @@ ${applicationLetterTypographyRootCss()}
   .pagedjs_sheet {
     overflow: hidden !important;
   }
-  ${
-    letterheadCssUrl
+  ${letterheadCssUrl
       ? `
   /* Letterhead once on first pagebox only — place AFTER base page rules so it wins. */
   .pagedjs_page.pagedjs_first_page,
@@ -3345,7 +3354,7 @@ ${applicationLetterTypographyRootCss()}
     background-image: none !important;
   }`
       : ""
-  }
+    }
 
   /*
    * Shared lead column (demo PDF ~0.6in): To address + Sub/Project/Ref values
@@ -3419,8 +3428,7 @@ ${applicationLetterTypographyRootCss()}
   }
 
   /* Forms (IOD, Concession, etc.) must be allowed to split or Paged.js hides the document. */
-  ${
-    letterLayout
+  ${letterLayout
       ? ""
       : `
   .pagedjs_page_content table,
@@ -3932,13 +3940,15 @@ ${applicationLetterTypographyRootCss()}
   .pagedjs_page_content .letter-dense .closing > .cc {
     margin-top: 1em !important;
   }
-  /* Owner Personal ID: left-align keys (global meta/label-value stays right). */
-  .pagedjs_page_content .keys-left .field-label {
+  /* Owner Personal ID & consultant appointment details: left-align keys (global meta/label-value stays right). */
+  .pagedjs_page_content .keys-left .field-label,
+  .pagedjs_page_content .label-value-table.consultant-details td.field-label,
+  .pagedjs_page_content .label-value-table.consultant-details .field-label {
     text-align: left !important;
+    text-align-last: left !important;
   }
-  ${
-    isFormGridSheet
-      ? `
+  ${isFormGridSheet
+        ? `
   /* CFO / particulars grid: Arial; same 11pt + line-height as appointment letters. */
   .pagedjs_page_content .form-grid,
   .pagedjs_page_content .form-grid * {
@@ -3998,12 +4008,11 @@ ${applicationLetterTypographyRootCss()}
     line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
   }
   `
-      : ""
-  }`
-  }
+        : ""
+      }`
+    }
 
-  ${
-    letterLayout
+  ${letterLayout
       ? `
   .pagedjs_page_content .cc,
   .pagedjs_page_content .cc-box {
@@ -4011,7 +4020,7 @@ ${applicationLetterTypographyRootCss()}
     page-break-inside: avoid !important;
   }`
       : ""
-  }
+    }
 
   .pagedjs_margin-bottom-center {
     vertical-align: bottom !important;
@@ -4079,10 +4088,10 @@ ${applicationLetterTypographyRootCss()}
 ${SAVED_PDF_QR_LOCK_SCRIPT_PAGED}
 <script src="${previewOrigin}/pagedjs/paged.polyfill.js"></script>
 ${buildPagedPreviewStartScript(
-  letterheadCssUrl,
-  bottomCenterPadding,
-  letterheadBgSize || "calc(100% + 24px) calc(100% - 18pt)"
-)}`;
+      letterheadCssUrl,
+      bottomCenterPadding,
+      letterheadBgSize || "calc(100% + 24px) calc(100% - 18pt)"
+    )}`;
 
   let out = html;
   if (/<\/head>/i.test(out)) {
@@ -4305,10 +4314,10 @@ export async function generateApplicationPreviewHtml(
     source?.resolvedCatalogDocument !== undefined
       ? source.resolvedCatalogDocument
       : await resolveCatalogDocumentForPreview({
-          applicationTitle: source?.selectedApplication,
-          letterVariant,
-          documentId: source?.catalogDocumentId,
-        });
+        applicationTitle: source?.selectedApplication,
+        letterVariant,
+        documentId: source?.catalogDocumentId,
+      });
   const showLetterhead = catalogDocumentShowsLetterhead(catalogDoc);
   const letterheadSource = catalogDocumentLetterheadSource(catalogDoc);
 
@@ -4318,9 +4327,9 @@ export async function generateApplicationPreviewHtml(
   });
   const letterheadUrl = showLetterhead
     ? resolveLetterheadUrlForVariant(source, {
-        letterheadSource,
-        catalogDocument: catalogDoc,
-      })
+      letterheadSource,
+      catalogDocument: catalogDoc,
+    })
     : "";
   // Legacy Word-export plumber layout (cc-start); clean templates use letter-header + injectPaginatedStyles.
   if (
@@ -4336,13 +4345,13 @@ export async function generateApplicationPreviewHtml(
   // to force letter mode and push C.C. onto page 2.
   const letterLayout = catalogDoc
     ? catalogDoc.letter_variant === "appointment" ||
-      catalogDoc.letter_variant === "acceptance"
+    catalogDoc.letter_variant === "acceptance"
     : htmlLooksLikeAppointmentLetter(rawHtml);
   const letterheadContentInset = showLetterhead
     ? resolveLetterheadInsetForVariant(source, {
-        letterheadSource,
-        catalogDocument: catalogDoc,
-      })
+      letterheadSource,
+      catalogDocument: catalogDoc,
+    })
     : null;
   return injectPaginatedStyles(rawHtml, templateType, letterheadUrl, {
     showLetterhead,
@@ -4521,12 +4530,12 @@ export async function fetchApplicationPreviewHtmlRaw(
   {
     const proposalNo = String(
       source?.projectData?.project_info?.proposalNo ||
-        (source?.projectData?.project_info as Record<string, unknown> | null | undefined)
-          ?.proposal_no ||
-        formValues["{{PROPOSAL_NUMBER}}"] ||
-        formValues["{{FILE_NO}}"] ||
-        formValues["{{BUILDING_NO}}"] ||
-        ""
+      (source?.projectData?.project_info as Record<string, unknown> | null | undefined)
+        ?.proposal_no ||
+      formValues["{{PROPOSAL_NUMBER}}"] ||
+      formValues["{{FILE_NO}}"] ||
+      formValues["{{BUILDING_NO}}"] ||
+      ""
     ).trim();
     if (proposalNo) {
       if (!(formValues["{{BUILDING_NO}}"] || "").trim()) {
@@ -4628,28 +4637,28 @@ export async function fetchApplicationPreviewHtmlRaw(
     if (arch && !(formValues["{{ARCHITECT_LS_REG_NO}}"] || "").trim()) {
       const reg = String(
         arch.registrationNumber ??
-          arch.registrationNo ??
-          arch.registration_number ??
-          arch.coa_reg_no ??
-          arch.coaRegNo ??
-          arch.lbs_license_no ??
-          arch.lbsLicenseNo ??
-          ""
+        arch.registrationNo ??
+        arch.registration_number ??
+        arch.coa_reg_no ??
+        arch.coaRegNo ??
+        arch.lbs_license_no ??
+        arch.lbsLicenseNo ??
+        ""
       ).trim();
       if (reg) formValues["{{ARCHITECT_LS_REG_NO}}"] = reg;
     }
     if (!(formValues["{{ARCHITECT_LS_VALIDITY}}"] || "").trim()) {
       const fromArch = arch
         ? String(
-            arch.validity ??
-              arch.registrationValidity ??
-              arch.registration_validity ??
-              arch.coa_expiry_date ??
-              arch.coaExpiryDate ??
-              arch.lbs_expiry_date ??
-              arch.lbsExpiryDate ??
-              ""
-          ).trim()
+          arch.validity ??
+          arch.registrationValidity ??
+          arch.registration_validity ??
+          arch.coa_expiry_date ??
+          arch.coaExpiryDate ??
+          arch.lbs_expiry_date ??
+          arch.lbsExpiryDate ??
+          ""
+        ).trim()
         : "";
       const raw =
         fromArch ||
@@ -4723,9 +4732,9 @@ export async function fetchApplicationPreviewHtmlRaw(
     typeof rawErr === "string"
       ? rawErr
       : rawErr &&
-          typeof rawErr === "object" &&
-          "message" in rawErr &&
-          typeof (rawErr as { message?: unknown }).message === "string"
+        typeof rawErr === "object" &&
+        "message" in rawErr &&
+        typeof (rawErr as { message?: unknown }).message === "string"
         ? (rawErr as { message: string }).message
         : `HTML preview load failed (${response.status}).`;
   throw new Error(message);
