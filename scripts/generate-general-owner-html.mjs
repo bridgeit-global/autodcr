@@ -65,7 +65,8 @@ p{margin:0;line-height:1.5;text-align:justify;text-justify:inter-word;text-align
 .addr-cont{margin:0;line-height:1.5;padding:0}
 .person-photo-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:2px 0}
 .person-photo-row .person-fields{flex:1;min-width:0}
-.photo-box{width:28mm;height:35mm;border:1px solid #111;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:9pt;color:#666}
+.photo-box{width:46mm;height:59mm;border:1px solid #111;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:9pt;color:#666;overflow:hidden;background:#fff;padding:1.2mm;margin-top:1mm;margin-right:2mm}
+.photo-box img{display:block;width:100%;height:100%;object-fit:cover;object-position:center top}
 @media print{body{background:#fff}.page{width:auto;min-height:auto;margin:0;padding:0}}
 `.trim();
 
@@ -114,14 +115,26 @@ ${dateRow}
 </div>`;
 }
 
-/** Owner-pack closing (Notice-style Name / Address). */
-function ownerSignerBlock({ includeDate = true } = {}) {
-  return `${dscSlot("owner")}
-<p>Name of the ${vb("{{OWNER_OR_DEVELOPER}}")}: ${vb("{{OWNER_NAME}}")}</p>
-<p>Address of ${vb("{{OWNER_OR_DEVELOPER}}")}: ${vb("{{OWNER_ADDRESS_LINE_1}}")}</p>
-<p>${vb("{{OWNER_ADDRESS_LINE_2}}")}</p>
-<p>${vb("{{OWNER_ADDRESS_LINE_3}}")}</p>
-${includeDate ? `<p>Date: ${vb("{{LETTER_DATE}}")}</p>` : ""}`;
+/** Owner-pack closing: same aligned label/value layout as the Architect signer block. */
+function ownerSignerBlock() {
+  const roleRow = signerRow(
+    `<span class="signer-role">${vb("{{SIGNATORY_DESIGNATION}}")}</span>`,
+    "",
+    { trClass: "signer-role-row", colon: "" }
+  );
+  return `<p>For ${vb("{{OWNER_FIRM}}")},</p>
+${dscSlot("owner")}
+<div class="architect-block">
+<table class="label-value-table signer-details">
+${roleRow}
+${signerRow("Name", vb("{{OWNER_NAME}}"))}
+${signerRow(
+  "Address",
+  `${vb("{{OWNER_FIRM}}")}<br>${vb("{{OWNER_ADDRESS_LINE_1}}")}<br>${vb("{{OWNER_ADDRESS_LINE_2}}")}<br>${vb("{{OWNER_ADDRESS_LINE_3}}")}`
+)}
+${signerRow("Date", vb("{{LETTER_DATE}}"), { trClass: "architect-sign-date" })}
+</table>
+</div>`;
 }
 
 function architectClosingSig({ includeDate = true, includeAddress = false } = {}) {
@@ -205,7 +218,7 @@ function dccBody(sigInner, annexureNo = "16") {
 <div class="form-title">Form for Development completion certificate</div>
 ${bpToBlock()}
 <p>Sir,</p>
-<p class="body-indent">I certify that the erection/re-erection or part/full development work in/on building/ part building No. ${vb("{{BUILDING_NO}}")} on/in ${plotLine()} ${divisionLine()} situated at ${vb("{{PROPERTY_ADDRESS}}")} Ward ${vb("{{WARD}}")} has been supervised by me and has been completed on according to the plans sanctioned (office communication No. ${vb("{{FILE_NO}}")} dated ${vb("{{LAST_APPROVAL_NO}}")}).</p>
+<p class="body-indent">I certify that the erection/re-erection or part/full development work in/on building/ part building No. ${vb("{{BUILDING_NO}}")} on/in ${plotLine()} ${divisionLine()} situated at ${vb("{{PROPERTY_ADDRESS}}")} Ward ${vb("{{WARD}}")} has been supervised by me and has been completed on according to the plans sanctioned (office communication No. ${vb("{{FILE_NO}}")} dated ${vb("{{LAST_APPROVAL_DATE}}")}).</p>
 <p class="body-indent">The work has been completed to my best satisfaction the workmanship and all the materials (type and grade) have been used strictly in accordance with general and detailed specifications. No provisions of the Act or Development Control Regulations or no requisitions made, conditions prescribed or orders issued thereunder have been transgressed in the course of the work. I am enclosing three copies of the completion plans, one of which is cloth mounted. The building is fit for occupancy for which it has been erected/re-erected or altered, constructed and enlarged.</p>
 <p class="body-indent">I have to request you to arrange for the inspection and give permission for the occupation of the building.</p>
 ${closing(sigInner, { thanking: true })}
@@ -215,7 +228,7 @@ ${closing(sigInner, { thanking: true })}
 const files = {
   "plinth-completion.html": wrap(
     "Intimation of Completion of Work upto Plinth Level",
-    plinthBody(ownerSignerBlock({ includeDate: false }))
+    plinthBody(ownerSignerBlock())
   ),
 
   "development-completion-certificate.html": wrap(
@@ -238,6 +251,22 @@ const files = {
   "owners-plot-area-affidavit.html": wrap(
     "Owner's Plot Area Affidavit",
     `
+<style>
+/* Half page reserved for stamp paper (A4 content area ≈ 263mm; half ≈ 131.5mm). */
+.stamp-paper-top{height:131.5mm}
+.affidavit-next-page{break-before:page !important;page-break-before:always !important}
+.affidavit-closing{width:100%;border-collapse:collapse;margin:8px 0 0;table-layout:fixed}
+.affidavit-closing > tbody > tr > td{padding:0;vertical-align:top;border:0}
+.affidavit-closing-left{width:58%}
+.affidavit-closing-right{width:42%}
+.affidavit-affirmation{width:100%;border-collapse:collapse}
+.affidavit-affirmation td{padding:0;line-height:1.5;vertical-align:top;border:0;font-size:10pt}
+.affidavit-affirmation .affidavit-affirmation-text{padding-left:0.5in;text-align:left}
+.affidavit-affirmation .affidavit-paren{width:18px;text-align:right;white-space:nowrap}
+.affidavit-signer{width:max-content;max-width:100%;margin-left:auto;margin-right:8mm;text-align:left}
+.affidavit-signer p{margin:0;line-height:1.5;text-align:left}
+</style>
+<div class="stamp-paper-top" aria-hidden="true"></div>
 <div class="annexure">ANNEXURE 4</div>
 <div class="form-title">Owner's Plot Area Affidavit</div>
 ${bpToBlock()}
@@ -248,65 +277,82 @@ ${bpToBlock()}
   </tr>
   <tr>
     <td class="sr-label">Project:</td>
-    <td class="sr-value">Proposed redevelopment on plot bearing ${vb("{{PLOT_CS_CTS_NO}}")} of Village- ${vb("{{VILLAGE}}")} at ${vb("{{PROPERTY_ADDRESS}}")} in ${vb("{{WARD}}")} Ward.</td>
+    <td class="sr-value">${vb("Proposed redevelopment on plot bearing {{PLOT_CS_CTS_NO}} of Village- {{VILLAGE}} at {{PROPERTY_ADDRESS}} in {{WARD}} Ward.")}</td>
   </tr>
   <tr>
     <td class="sr-label">Ref:</td>
-    <td class="sr-value">${vb("{{PLANNING_AUTHORITY}}")} Proposal No. ${vb("{{FILE_NO}}")}</td>
+    <td class="sr-value">${vb("{{PLANNING_AUTHORITY}} Proposal No. {{FILE_NO}}")}</td>
   </tr>
 </table>
-<p class="body-indent">I/We, ${vb("{{SALUTATION}}")} ${vb("{{APPLICANT_NAME}}")}, ${vb("{{SIGNATORY_DESIGNATION}}")}, ${vb("{{OWNER_FIRM}}")} having its office at ${vb("{{COMMUNICATION_ADDRESS}}")} and possessing the rights of development by virtue Conveyance/ Lease/ Development Agreement/ Power of Attorney dated ${vb("{{DEVELOPMENT_RIGHTS_DATE}}")} for the property bearing Survey No. ${vb("{{S_NO}}")}, Hissa No. ${vb("{{H_NO}}")} &amp; ${plotLine()} of Village- ${vb("{{VILLAGE}}")} at ${vb("{{PROPERTY_ADDRESS}}")} in ${vb("{{WARD}}")} Ward, and having my residence/office at ${vb("{{OWNER_ADDRESS_LINE_1}}")}, do solemnly affirm and say as under:</p>
+<p class="body-indent">I/We, ${vb("{{APPLICANT_NAME}}")}, ${vb("{{SIGNATORY_DESIGNATION}}")}, ${vb("{{OWNER_FIRM}}")} having its office at ${vb("{{COMMUNICATION_ADDRESS}}")} and possessing the rights of development by virtue Conveyance/ Lease/ Development Agreement/ Power of Attorney dated ${vb("{{DEVELOPMENT_RIGHTS_DATE}}")} for the property bearing Survey No. ${vb("{{S_NO}}")}, Hissa No. ${vb("{{H_NO}}")} &amp; ${plotLine()} of Village- ${vb("{{VILLAGE}}")} at ${vb("{{PROPERTY_ADDRESS}}")} in ${vb("{{WARD}}")} Ward, and having my residence/office at ${vb("{{OWNER_ADDRESS_LINE_1}}")}, do solemnly affirm and say as under:</p>
+<div class="affidavit-next-page">
+<div class="stamp-paper-top" aria-hidden="true"></div>
 <p class="body-indent">I have submitted the plans through my Architect/Licensed Surveyor ${vb("{{ARCHITECT_LS_NAME}}")} having License No. ${vb("{{ARCHITECT_LS_REG_NO}}")} for development of the aforesaid property.</p>
 <p class="body-indent">In order to verify the area, I have also carried out survey of the said plot through my Architect/ Licensed surveyor to ascertain the correctness of the area.</p>
 <p class="body-indent">I say that my Architect/Licensed Surveyor has certified the said area on the basis of the property register card duly certified by the Superintendent of Land Records and/or on the basis survey carried out as per the boundaries of the property shown by me/us.</p>
 <p class="body-indent">The said area works out to ${vb("{{PLOT_AREA}}")} Sq. M. (${vb("{{PLOT_AREA_WORDS}}")} Square Meters) and F.S.I is claimed for the plot area ${vb("{{PLOT_AREA}}")} Sq. M. (${vb("{{PLOT_AREA_WORDS}}")} Square Meters)</p>
 <p class="body-indent">It may also be stated here that I/we do not hold /own any contiguous land with the subject land.</p>
-<p>Solemnly affirmed at ${vb("{{CITY}}")}</p>
-<p>Dated this ${vb("{{AFFIDAVIT_DAY}}")} Day of ${vb("{{AFFIDAVIT_MONTH}}")}, ${vb("{{AFFIDAVIT_YEAR}}")}</p>
-<div class="sig">
+<table class="affidavit-closing">
+<tr>
+<td class="affidavit-closing-left">
+<table class="affidavit-affirmation">
+<tr>
+<td class="affidavit-affirmation-text">Solemnly affirmed at ${vb("{{CITY}}")}</td>
+<td class="affidavit-paren">)</td>
+</tr>
+<tr>
+<td class="affidavit-affirmation-text">Dated this ${vb("{{AFFIDAVIT_DAY}}")} Day of ${vb("{{AFFIDAVIT_MONTH}}")}, ${vb("{{AFFIDAVIT_YEAR}}")}</td>
+<td class="affidavit-paren">)</td>
+</tr>
+</table>
+</td>
+<td class="affidavit-closing-right">
+<div class="affidavit-signer">
+<p>For ${vb("{{OWNER_FIRM}}")},</p>
 ${dscSlot("owner")}
-<p>${vb("{{SALUTATION}}")} ${vb("{{APPLICANT_NAME}}")},</p>
-<p>${vb("{{SIGNATORY_DESIGNATION}}")},</p>
-<p>${vb("{{OWNER_FIRM}}")}</p>
-<p class="bold">BEFORE ME.</p>
+<p>${vb("{{SIGNATORY_DESIGNATION}}")}</p>
 </div>
-<p class="note">Note: To be submitted in original duly notarized</p>
+</td>
+</tr>
+</table>
+</div>
 `
   ),
 
   "personal-identification-information.html": wrap(
     "Personal Identification Information",
     `
+<style>
+/* Keep the colons of the project rows and the person rows in one vertical line. */
+.label-value-table .field-label{width:42mm;min-width:42mm;max-width:42mm}
+[data-letter-token="OFFICE_ADDRESS"],[data-letter-token="RESIDENTIAL_ADDRESS"]{white-space:pre-line}
+</style>
 <div class="form-title">PERSONAL IDENTIFICATION INFORMATION</div>
 <table class="label-value-table">
 <tr><td class="field-label">Name of Project</td><td class="field-colon">:</td><td class="field-value">${vb("{{PROJECT_TITLE}}")}</td></tr>
 <tr><td class="field-label">Name of Entity</td><td class="field-colon">:</td><td class="field-value">${vb("{{OWNER_FIRM}}")}</td></tr>
 <tr><td class="field-label">Address of Project</td><td class="field-colon">:</td><td class="field-value">${vb("{{PLOT_CS_CTS_NO}}")} of ${vb("{{VILLAGE_DIVISION}}")}, ${vb("{{PROPERTY_ADDRESS}}")}, ${vb("{{WARD}}")} Ward.</td></tr>
-<tr><td class="field-label">Permanent Account No.</td><td class="field-colon">:</td><td class="field-value">${vb("{{ENTITY_PAN}}")}</td></tr>
 </table>
 <div class="person-photo-row">
 <div class="person-fields">
 <table class="label-value-table">
-<tr><td class="field-label">Name of Person</td><td class="field-colon">:</td><td class="field-value">${vb("{{SALUTATION}}")} ${vb("{{APPLICANT_NAME}}")}</td></tr>
-</table>
-</div>
-<div class="photo-box" aria-label="Photo">Photo</div>
-</div>
-<table class="label-value-table">
-<tr><td class="field-label">Residential Address</td><td class="field-colon">:</td><td class="field-value">${vb("{{OWNER_ADDRESS_LINE_1}}")}<br>${vb("{{OWNER_ADDRESS_LINE_2}}")}<br>${vb("{{OWNER_ADDRESS_LINE_3}}")}</td></tr>
-<tr><td class="field-label">Office Address</td><td class="field-colon">:</td><td class="field-value">${vb("{{OWNER_FIRM}}")},<br>${vb("{{COMMUNICATION_ADDRESS}}")}</td></tr>
+<tr><td class="field-label">${vb("{{SIGNATORY_DESIGNATION}}")}</td><td class="field-colon">:</td><td class="field-value">${vb("{{SALUTATION}}")} ${vb("{{APPLICANT_NAME}}")}</td></tr>
+<tr><td class="field-label">Office Address</td><td class="field-colon">:</td><td class="field-value">${vb("{{OFFICE_ADDRESS}}")}</td></tr>
+<tr><td class="field-label">Residential Address</td><td class="field-colon">:</td><td class="field-value">${vb("{{RESIDENTIAL_ADDRESS}}")}</td></tr>
 <tr><td class="field-label">Mobile no.</td><td class="field-colon">:</td><td class="field-value">${vb("{{MOBILE}}")}</td></tr>
 <tr><td class="field-label">Email ID</td><td class="field-colon">:</td><td class="field-value">${vb("{{EMAIL_ID}}")}</td></tr>
 <tr><td class="field-label">Permanent Account No.</td><td class="field-colon">:</td><td class="field-value">${vb("{{PAN}}")}</td></tr>
 <tr><td class="field-label">AADHAR</td><td class="field-colon">:</td><td class="field-value">${vb("{{AADHAR}}")}</td></tr>
 <tr><td class="field-label">Date of Birth</td><td class="field-colon">:</td><td class="field-value">${vb("{{DATE_OF_BIRTH}}")}</td></tr>
 <tr><td class="field-label">Occupation</td><td class="field-colon">:</td><td class="field-value">${vb("{{OCCUPATION}}")}</td></tr>
-<tr><td class="field-label">Name, Seal and Sign</td><td class="field-colon">:</td><td class="field-value"></td></tr>
 </table>
+</div>
+<div class="photo-box" aria-label="Photo">Photo</div>
+</div>
 <div class="sig">
+<p>For ${vb("{{OWNER_FIRM}}")},</p>
 ${dscSlot("owner")}
-<p>${vb("{{SALUTATION}}")} ${vb("{{APPLICANT_NAME}}")}</p>
-<p>${vb("{{OWNER_FIRM}}")}</p>
+<p>${vb("{{SIGNATORY_DESIGNATION}}")}</p>
 </div>
 `,
     { keysLeft: true }

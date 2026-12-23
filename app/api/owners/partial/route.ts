@@ -273,6 +273,12 @@ export async function POST(request: NextRequest) {
       addressLine1,
       addressLine2: String(body.addressLine2 || "").trim() || undefined,
       addressLine3: String(body.addressLine3 || "").trim() || undefined,
+      aadhaarNo: String(body.aadhaarNo || "").trim() || undefined,
+      dateOfBirth: String(body.dateOfBirth || "").trim() || undefined,
+      occupation: String(body.occupation || "").trim() || undefined,
+      residentialAddressLine1: String(body.residentialAddressLine1 || "").trim() || undefined,
+      residentialAddressLine2: String(body.residentialAddressLine2 || "").trim() || undefined,
+      residentialAddressLine3: String(body.residentialAddressLine3 || "").trim() || undefined,
       fullNameProprietor: String(body.fullNameProprietor || "").trim() || undefined,
       proprietorshipRegistrationNo:
         String(body.proprietorshipRegistrationNo || "").trim() || undefined,

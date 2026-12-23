@@ -85,9 +85,16 @@ import {
 import { resolveApplicationUrlsKey } from "@/app/utils/applicationPdfUrlKeys";
 import {
   pickEntitySignerFromMeta,
+  personalIdentificationDesignationFromMeta,
+} from "@/app/utils/applicantRecordFields";
+import {
   resolveOwnerEntityTypeForDesignation,
   resolveOwnerSignatoryDesignationForPrint,
 } from "@/app/utils/applicantRecordFields";
+import {
+  applyPersonalIdentificationMetadata,
+  isPersonalIdentificationHtml,
+} from "@/app/utils/personalIdentificationFields";
 import { normalizeSalutation } from "@/app/utils/personSalutation";
 import { templateTypeLicenseUrlKeys } from "@/app/utils/consultantTemplateTokens";
 import {
@@ -2423,6 +2430,9 @@ export default function ApplicationDetailsPage() {
   const [previewReadyForSave, setPreviewReadyForSave] = useState(false);
   const [pdfSavedForCurrentPreview, setPdfSavedForCurrentPreview] = useState(false);
   const [detailsFieldRows, setDetailsFieldRows] = useState<CatalogLetterFieldRow[]>([]);
+  const [piiPhotoCanUpload, setPiiPhotoCanUpload] = useState(false);
+  const [piiPhotoUploading, setPiiPhotoUploading] = useState(false);
+  const [piiPhotoError, setPiiPhotoError] = useState<string | null>(null);
   const [particularsTableLayout, setParticularsTableLayout] =
     useState<CatalogParticularsTableLayout | null>(null);
   const [tokenGridLayouts, setTokenGridLayouts] = useState<CatalogTokenGridLayout[]>([]);
@@ -3960,6 +3970,41 @@ export default function ApplicationDetailsPage() {
               );
             }
           }
+          const letterFieldApplicantDetails = projectData.applicant_details as
+            | { applicants?: Record<string, unknown>[] }
+            | null;
+          // {{SALUTATION}} comes from raw_user_meta_data of the user linked to the project.
+          let metadataSalutation = "";
+          let metadataDesignation = "";
+          const needsSalutation = docPlaceholders.some(
+            (ph) => ph.id === "salutation" || ph.token === "{{SALUTATION}}"
+          );
+          const needsIdentificationDesignation =
+            docPlaceholders.some(
+              (ph) =>
+                ph.id === "signatory_designation" || ph.token === "{{SIGNATORY_DESIGNATION}}"
+            );
+          const needsPersonalIdentificationFields = isPersonalIdentificationHtml(templateHtml);
+          let personalIdentificationMeta: Record<string, unknown> | null = null;
+          if (needsSalutation || needsIdentificationDesignation || needsPersonalIdentificationFields) {
+            const projectUserId = String(projectData.user_id ?? "").trim();
+            if (projectUserId) {
+              const meta = await fetchRawUserMetadataFromApi(null, [projectUserId]);
+              personalIdentificationMeta = unwrapUserMetaRecord(meta);
+              if (needsSalutation) metadataSalutation = pickSalutationFromMeta(meta) || "";
+              if (needsIdentificationDesignation) {
+                const mappedDesignation = personalIdentificationDesignationFromMeta(
+                  unwrapUserMetaRecord(meta)
+                );
+                metadataDesignation =
+                  mappedDesignation === "Name of Person" &&
+                  !templateHtml?.includes("PERSONAL IDENTIFICATION INFORMATION")
+                    ? ""
+                    : mappedDesignation;
+              }
+            }
+          }
+          if (cancelled) return;
           const mapped = catalogPlaceholderFieldMap(
             docPlaceholders,
             {
@@ -3967,9 +4012,7 @@ export default function ApplicationDetailsPage() {
               project_info: projectData.project_info as Record<string, unknown> | null,
               save_plot_details: savePlotForCatalog,
               building_details: buildingDetailsForCatalog,
-              applicant_details: projectData.applicant_details as
-                | { applicants?: Record<string, unknown>[] }
-                | null,
+              applicant_details: letterFieldApplicantDetails,
               consultant_coa_expiry:
                 pickCoaExpiryFromMeta(userMetadata) ||
                 pickCoaExpiryFromMeta(readLocalStoredUserMetadata()) ||
@@ -3991,7 +4034,28 @@ export default function ApplicationDetailsPage() {
             },
             catalogType.applicant_type
           );
+          if (
+            metadataSalutation &&
+            docPlaceholders.some((ph) => ph.id === "salutation" || ph.token === "{{SALUTATION}}")
+          ) {
+            mapped["{{SALUTATION}}"] = metadataSalutation;
+          }
+          if (metadataDesignation && needsIdentificationDesignation) {
+            mapped["{{SIGNATORY_DESIGNATION}}"] = metadataDesignation;
+          }
+          if (needsPersonalIdentificationFields) {
+            Object.assign(
+              mapped,
+              applyPersonalIdentificationMetadata(mapped, personalIdentificationMeta)
+            );
+          }
           if (cancelled) return;
+          const linkedPhotoUrl = String(
+            personalIdentificationMeta?.authorized_signatory_photo_url ?? ""
+          ).trim();
+          setPiiPhotoCanUpload(
+            needsPersonalIdentificationFields && !/^https?:\/\//i.test(linkedPhotoUrl)
+          );
           setDetailsFieldsDocumentLabel(
             variantDoc ? catalogDocumentOptionLabel(variantDoc) : null
           );
@@ -4075,6 +4139,7 @@ export default function ApplicationDetailsPage() {
           fieldOverrides: letterFieldOverridesRef.current,
         });
         if (cancelled) return;
+        setPiiPhotoCanUpload(false);
         setDetailsFieldsDocumentLabel(null);
         setParticularsTableLayout(null);
         setTokenGridLayouts([]);
@@ -4165,6 +4230,50 @@ export default function ApplicationDetailsPage() {
     letterVariant,
     selectedCatalogDocumentId,
   ]);
+
+  const handlePersonalIdentificationPhotoUpload = async (file: File) => {
+    if (!projectId) return;
+    setPiiPhotoUploading(true);
+    setPiiPhotoError(null);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+      if (!accessToken) {
+        throw new Error("Please sign in again to add a photo.");
+      }
+      const body = new FormData();
+      body.append("photo", file);
+      const response = await fetch(
+        `/api/projects/${encodeURIComponent(projectId)}/personal-identification-photo`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${accessToken}` },
+          body,
+        }
+      );
+      const payload = (await response.json().catch(() => null)) as {
+        url?: string;
+        error?: string;
+      } | null;
+      if (!response.ok || !payload?.url) {
+        throw new Error(payload?.error || "Failed to upload photo.");
+      }
+      setPiiPhotoCanUpload(false);
+      clearLetterPreviewHtmlCache();
+      await loadPreviewContent(letterVariant, {
+        keepModalOpen: true,
+        resetSaveState: false,
+        catalogDocumentId: selectedCatalogDocumentId,
+        openModal: false,
+      });
+    } catch (error) {
+      setPiiPhotoError(
+        error instanceof Error ? error.message : "Failed to upload photo."
+      );
+    } finally {
+      setPiiPhotoUploading(false);
+    }
+  };
 
   const schedulePreviewRefreshForLetterFields = () => {
     if (letterFieldsPreviewDebounceRef.current) {
@@ -6848,6 +6957,35 @@ export default function ApplicationDetailsPage() {
                 </div>
                 )}
               </div>
+              ) : null}
+              {piiPhotoCanUpload &&
+              section.title.trim().toLowerCase() === "person" ? (
+                <div className="border-t border-slate-200 bg-white px-2.5 py-2">
+                  <div className="grid grid-cols-[42%_58%] items-center">
+                    <span className="text-xs font-medium text-slate-700">Photo</span>
+                    <label
+                      className={`inline-flex w-fit items-center rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-brand-navy hover:border-brand-blue hover:bg-slate-50 ${
+                        piiPhotoUploading ? "cursor-wait opacity-60" : "cursor-pointer"
+                      }`}
+                    >
+                      {piiPhotoUploading ? "Uploading..." : "Add Photo"}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        disabled={piiPhotoUploading}
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          event.target.value = "";
+                          if (file) void handlePersonalIdentificationPhotoUpload(file);
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {piiPhotoError ? (
+                    <p className="mt-1 text-xs text-red-600">{piiPhotoError}</p>
+                  ) : null}
+                </div>
               ) : null}
               </section>
                 );

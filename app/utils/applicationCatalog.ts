@@ -2781,6 +2781,68 @@ export function numberToEnglishWords(raw: string | number | null | undefined): s
   return `${whole} Point ${decimals}`;
 }
 
+/** Digit-by-digit English words for plot area (e.g. 432.82 → "Four Three Two Point Eight Two"). */
+export function numberToDigitWords(raw: string | number | null | undefined): string {
+  const cleaned = String(raw ?? "")
+    .replace(/,/g, "")
+    .trim();
+  if (!/^\d+(\.\d+)?$/.test(cleaned)) return "";
+  const digits = [
+    "Zero",
+    "One",
+    "Two",
+    "Three",
+    "Four",
+    "Five",
+    "Six",
+    "Seven",
+    "Eight",
+    "Nine",
+  ];
+  const [intPart, fracPart] = cleaned.split(".");
+  const whole = intPart
+    .split("")
+    .map((digit) => digits[Number(digit)])
+    .join(" ");
+  if (fracPart === undefined) return whole;
+  const decimals = fracPart
+    .split("")
+    .map((digit) => digits[Number(digit)])
+    .join(" ");
+  return `${whole} Point ${decimals}`;
+}
+
+function ordinalDay(day: number): string {
+  const mod100 = day % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${day}th`;
+  switch (day % 10) {
+    case 1:
+      return `${day}st`;
+    case 2:
+      return `${day}nd`;
+    case 3:
+      return `${day}rd`;
+    default:
+      return `${day}th`;
+  }
+}
+
+function currentAffidavitDateParts(): { day: string; month: string; year: string } {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).formatToParts(new Date());
+  const value = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  const day = Number(value("day"));
+  return {
+    day: Number.isFinite(day) && day > 0 ? ordinalDay(day) : "",
+    month: value("month"),
+    year: value("year"),
+  };
+}
+
 export function resolveCatalogPlaceholderValue(
   placeholder: ApplicationCatalogPlaceholder,
   project: CatalogProjectSource | null | undefined,
@@ -2865,7 +2927,12 @@ export function resolveCatalogPlaceholderValue(
       return resolveSuburbFromPlotDetails(project?.save_plot_details);
     }
     // Affidavit / declaration Place: (city) from project address or authority.
-    if (placeholder.id === "place" || placeholder.token === "{{PLACE}}") {
+    if (
+      placeholder.id === "place" ||
+      placeholder.token === "{{PLACE}}" ||
+      placeholder.id === "city" ||
+      placeholder.token === "{{CITY}}"
+    ) {
       return resolvePlaceFromProject(project);
     }
     // Owner plot-area affidavit — words from numeric {{PLOT_AREA}} / grossPlotArea.
@@ -2876,7 +2943,25 @@ export function resolveCatalogPlaceholderValue(
           project?.save_plot_details?.plotArea ??
           project?.save_plot_details?.plot_area
       );
-      return numberToEnglishWords(area);
+      return numberToDigitWords(area);
+    }
+    // Owner plot-area affidavit date line uses the current date.
+    if (
+      placeholder.id === "affidavit_day" ||
+      placeholder.token === "{{AFFIDAVIT_DAY}}" ||
+      placeholder.id === "affidavit_month" ||
+      placeholder.token === "{{AFFIDAVIT_MONTH}}" ||
+      placeholder.id === "affidavit_year" ||
+      placeholder.token === "{{AFFIDAVIT_YEAR}}"
+    ) {
+      const current = currentAffidavitDateParts();
+      if (placeholder.id === "affidavit_day" || placeholder.token === "{{AFFIDAVIT_DAY}}") {
+        return current.day;
+      }
+      if (placeholder.id === "affidavit_month" || placeholder.token === "{{AFFIDAVIT_MONTH}}") {
+        return current.month;
+      }
+      return current.year;
     }
     // C.C. / prose: print Owner or Developer only — never "Owner/Developer".
     if (
@@ -2892,16 +2977,9 @@ export function resolveCatalogPlaceholderValue(
       const ownerRow = pickApplicant(applicants, null, true);
       return clientHonorificFromApplicant(ownerRow as JsonRecord | undefined);
     }
-    // Prefer architect/LS salutation when application type has no applicant_type.
+    // {{SALUTATION}} is loaded from the project user's raw_user_meta_data
+    // by the letter-field loader and the preview HTML route.
     if (placeholder.id === "salutation" || placeholder.token === "{{SALUTATION}}") {
-      const arch =
-        findConsultantApplicantInList(applicants, "Architect") ||
-        findConsultantApplicantInList(applicants, "Licensed Surveyor");
-      if (arch) {
-        return stringifyCatalogValue(
-          (arch as JsonRecord).salutation ?? (arch as JsonRecord).Salutation
-        );
-      }
       return "";
     }
     if (placeholder.source_column === "consultant_validity") {

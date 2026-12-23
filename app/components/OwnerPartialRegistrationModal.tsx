@@ -67,6 +67,12 @@ const emptyForm = (): FormState => ({
   addressLine1: "",
   addressLine2: "",
   addressLine3: "",
+  aadhaarNo: "",
+  dateOfBirth: "",
+  occupation: "",
+  residentialAddressLine1: "",
+  residentialAddressLine2: "",
+  residentialAddressLine3: "",
   fullNameProprietor: "",
   proprietorshipRegistrationNo: "",
   proprietorshipRegistrationDate: "",
@@ -932,9 +938,21 @@ export default function OwnerPartialRegistrationModal({
                     />
                   </div>
 
+                  <div>
+                    <label className="block font-medium text-black mb-1">
+                      Aadhaar Number
+                    </label>
+                    <input
+                      value={formData.aadhaarNo || ""}
+                      onChange={(e) => setField("aadhaarNo", e.target.value)}
+                      className={inputClass}
+                      placeholder="XXXX XXXX XXXX"
+                    />
+                  </div>
+
                   <div className="md:col-span-2">
                     <label className="block font-medium text-black mb-1">
-                      Address Line 1 <span className="text-red-600 font-bold">*</span>
+                      Office Address Line 1 <span className="text-red-600 font-bold">*</span>
                     </label>
                     <input
                       value={formData.addressLine1}
@@ -951,7 +969,7 @@ export default function OwnerPartialRegistrationModal({
 
                   <div>
                     <label className="block font-medium text-black mb-1">
-                      Address Line 2
+                      Office Address Line 2
                     </label>
                     <input
                       value={formData.addressLine2}
@@ -963,11 +981,71 @@ export default function OwnerPartialRegistrationModal({
 
                   <div>
                     <label className="block font-medium text-black mb-1">
-                      Address Line 3
+                      Office Address Line 3
                     </label>
                     <input
                       value={formData.addressLine3}
                       onChange={(e) => setField("addressLine3", e.target.value)}
+                      className={inputClass}
+                      placeholder="Landmark"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-black mb-1">
+                      Date of Birth
+                    </label>
+                    <input
+                      type="date"
+                      value={formData.dateOfBirth || ""}
+                      onChange={(e) => setField("dateOfBirth", e.target.value)}
+                      className={inputClass}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-black mb-1">
+                      Occupation
+                    </label>
+                    <input
+                      value={formData.occupation || ""}
+                      onChange={(e) => setField("occupation", e.target.value)}
+                      className={inputClass}
+                      placeholder="Enter Occupation"
+                    />
+                  </div>
+
+                  <div className="md:col-span-2">
+                    <label className="block font-medium text-black mb-1">
+                      Residential Address Line 1
+                    </label>
+                    <input
+                      value={formData.residentialAddressLine1 || ""}
+                      onChange={(e) => setField("residentialAddressLine1", e.target.value)}
+                      className={inputClass}
+                      placeholder="Building / Street"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-black mb-1">
+                      Residential Address Line 2
+                    </label>
+                    <input
+                      value={formData.residentialAddressLine2 || ""}
+                      onChange={(e) => setField("residentialAddressLine2", e.target.value)}
+                      className={inputClass}
+                      placeholder="Area / Locality"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-black mb-1">
+                      Residential Address Line 3
+                    </label>
+                    <input
+                      value={formData.residentialAddressLine3 || ""}
+                      onChange={(e) => setField("residentialAddressLine3", e.target.value)}
                       className={inputClass}
                       placeholder="Landmark"
                     />
