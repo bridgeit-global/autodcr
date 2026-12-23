@@ -2881,7 +2881,7 @@ function injectPaginatedStyles(
   .pagedjs_page_content .owner-signature .dsc-stamp-slot:empty,
   .pagedjs_page_content .owner-signature .dsc-stamp-slot--owner:empty {
     display: block !important;
-    width: 180px !important;
+    width: 240px !important;
     height: 60px !important;
     min-height: 60px !important;
     margin-top: 10px !important;
@@ -2891,14 +2891,20 @@ function injectPaginatedStyles(
     align-self: flex-end !important;
   }
   .pagedjs_page_content .owner-signature .signature-company,
-  .pagedjs_page_content .owner-signature .owner-signature-details,
+  .pagedjs_page_content .owner-signature .owner-signature-details {
+    margin: 0 !important;
+    width: 240px !important;
+    box-sizing: border-box !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
+    text-align: left !important;
+    align-self: flex-end !important;
+  }
   .pagedjs_page_content .owner-signature .signature-designation,
   .pagedjs_page_content .owner-signature .signature-name,
   .pagedjs_page_content .owner-signature .signature-designation-below {
     margin: 0 !important;
     line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
-    text-align: right !important;
-    align-self: flex-end !important;
+    text-align: left !important;
   }
   /* C.C. flush left under the letter (not under the right-aligned sign-off). */
   .pagedjs_page_content .owner-signature .cc-box {
