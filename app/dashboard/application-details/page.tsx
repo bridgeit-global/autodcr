@@ -92,8 +92,9 @@ import {
   resolveOwnerSignatoryDesignationForPrint,
 } from "@/app/utils/applicantRecordFields";
 import {
-  applyPersonalIdentificationMetadata,
+  applyPersonalIdentificationFromApplicant,
   isPersonalIdentificationHtml,
+  ownerApplicantRecordFromDetails,
 } from "@/app/utils/personalIdentificationFields";
 import { normalizeSalutation } from "@/app/utils/personSalutation";
 import { templateTypeLicenseUrlKeys } from "@/app/utils/consultantTemplateTokens";
@@ -1720,7 +1721,7 @@ type PreviewHtmlCacheEntry = {
 };
 
 /** Bump when appointment/acceptance page layout CSS changes (invalidates in-session HTML cache). */
-const PREVIEW_HTML_LAYOUT_REV = "no-thanking-plinth-pac-dcc-v55";
+const PREVIEW_HTML_LAYOUT_REV = "stamp-paper-back-only-v65";
 
 function previewHtmlCacheKey(
   catalogDocumentId: string | null | undefined,
@@ -4046,7 +4047,10 @@ export default function ApplicationDetailsPage() {
           if (needsPersonalIdentificationFields) {
             Object.assign(
               mapped,
-              applyPersonalIdentificationMetadata(mapped, personalIdentificationMeta)
+              applyPersonalIdentificationFromApplicant(
+                mapped,
+                ownerApplicantRecordFromDetails(letterFieldApplicantDetails)
+              )
             );
           }
           if (cancelled) return;

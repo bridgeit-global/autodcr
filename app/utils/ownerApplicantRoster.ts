@@ -1,4 +1,5 @@
 import { supabase } from "@/app/utils/supabase";
+import { personalIdentificationStorageFieldsFromRecord } from "@/app/utils/applicantRecordFields";
 import {
   applicantRosterHasOwner,
   ensureOwnerInApplicantRoster,
@@ -39,6 +40,7 @@ function mapOwnerDirectoryRow(row: Record<string, unknown>): OwnerApplicantMeta 
     pincode: pickText(row.pincode, row.pin_code, userMeta.pincode, userMeta.pin_code),
     pan_no: pickText(row.pan, userMeta.pan_no, userMeta.pan),
     pan: pickText(row.pan, userMeta.pan),
+    ...personalIdentificationStorageFieldsFromRecord({ ...userMeta, ...row }),
     entity_type: pickText(row.entity_type, userMeta.entity_type),
     proprietorship_registration_no: pickText(
       userMeta.proprietorship_registration_no
@@ -87,8 +89,16 @@ export async function fetchOwnerApplicantMeta(
   let meta = mapOwnerDirectoryRow(row);
   meta = { ...meta, role: principalRole };
 
-  // Directory RPC may omit city/pincode/address lines — fill from auth metadata.
-  if (!meta.city || !meta.pincode || !meta.address_line1) {
+  // Directory RPC may omit city/pincode/address lines and PII identity extras.
+  if (
+    !meta.city ||
+    !meta.pincode ||
+    !meta.address_line1 ||
+    !meta.aadhaar_no ||
+    !meta.date_of_birth ||
+    !meta.occupation ||
+    !meta.residential_address_line1
+  ) {
     try {
       const res = await fetch("/api/get-user-metadata", {
         method: "POST",

@@ -21,10 +21,17 @@ type AddressFields = {
   middle_name: string;
   last_name: string;
   salutation: string;
+  aadhaar_no: string;
+  date_of_birth: string;
+  occupation: string;
+  residential_address_line1: string;
+  residential_address_line2: string;
+  residential_address_line3: string;
 };
 
 function pickText(...values: Array<unknown>): string {
   for (const value of values) {
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
     if (typeof value === "string" && value.trim()) return value.trim();
   }
   return "";
@@ -77,6 +84,21 @@ function addressFieldsFromMeta(meta: Record<string, unknown>): AddressFields {
     middle_name: pickText(meta.middle_name, meta.middleName),
     last_name: pickText(meta.last_name, meta.lastName),
     salutation: pickText(meta.salutation),
+    aadhaar_no: pickText(meta.aadhaar_no, meta.aadhar_no, meta.aadhaarNo),
+    date_of_birth: pickText(meta.date_of_birth, meta.dateOfBirth, meta.dob),
+    occupation: pickText(meta.occupation),
+    residential_address_line1: pickText(
+      meta.residential_address_line1,
+      meta.residentialAddressLine1
+    ),
+    residential_address_line2: pickText(
+      meta.residential_address_line2,
+      meta.residentialAddressLine2
+    ),
+    residential_address_line3: pickText(
+      meta.residential_address_line3,
+      meta.residentialAddressLine3
+    ),
   };
 }
 

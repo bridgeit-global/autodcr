@@ -20,9 +20,125 @@ export function addressLinesFromResidential(raw: string): {
 
 function pickText(...values: Array<unknown>): string {
   for (const value of values) {
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
     if (typeof value === "string" && value.trim()) return value.trim();
   }
   return "";
+}
+
+export type PersonalIdentificationStorageFields = {
+  aadhaar_no?: string;
+  date_of_birth?: string;
+  occupation?: string;
+  residential_address_line1?: string;
+  residential_address_line2?: string;
+  residential_address_line3?: string;
+  residential_address?: string;
+};
+
+/** Identity extras stored on applicant_details for Personal Identification Information. */
+export function personalIdentificationStorageFieldsFromRecord(
+  rec: Record<string, unknown> | null | undefined
+): PersonalIdentificationStorageFields {
+  if (!rec) return {};
+  const aadhaar_no = pickText(rec.aadhaar_no, rec.aadhar_no, rec.aadhaarNo, rec.aadharNo);
+  const date_of_birth = pickText(rec.date_of_birth, rec.dateOfBirth, rec.dob);
+  const occupation = pickText(rec.occupation);
+  const residential_address_line1 = pickText(
+    rec.residential_address_line1,
+    rec.residentialAddressLine1
+  );
+  const residential_address_line2 = pickText(
+    rec.residential_address_line2,
+    rec.residentialAddressLine2
+  );
+  const residential_address_line3 = pickText(
+    rec.residential_address_line3,
+    rec.residentialAddressLine3
+  );
+  const residential_address =
+    [residential_address_line1, residential_address_line2, residential_address_line3]
+      .filter(Boolean)
+      .join("\n") ||
+    (residential_address_line1 || residential_address_line2 || residential_address_line3
+      ? ""
+      : pickText(rec.residential_address));
+  const out: PersonalIdentificationStorageFields = {};
+  if (aadhaar_no) out.aadhaar_no = aadhaar_no;
+  if (date_of_birth) out.date_of_birth = date_of_birth;
+  if (occupation) out.occupation = occupation;
+  if (residential_address_line1) out.residential_address_line1 = residential_address_line1;
+  if (residential_address_line2) out.residential_address_line2 = residential_address_line2;
+  if (residential_address_line3) out.residential_address_line3 = residential_address_line3;
+  if (residential_address) out.residential_address = residential_address;
+  return out;
+}
+
+export function joinApplicantAddressLines(
+  line1: unknown,
+  line2: unknown,
+  line3: unknown
+): string {
+  return [pickText(line1), pickText(line2), pickText(line3)].filter(Boolean).join("\n");
+}
+
+function parseDateOfBirthParts(
+  value: string
+): { year: number; month: number; day: number } | null {
+  const raw = value.trim();
+  if (!raw) return null;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
+  const dmy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(raw);
+  const year = iso ? Number(iso[1]) : dmy ? Number(dmy[3]) : NaN;
+  const month = iso ? Number(iso[2]) : dmy ? Number(dmy[2]) : NaN;
+  const day = iso ? Number(iso[3]) : dmy ? Number(dmy[1]) : NaN;
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) {
+    return null;
+  }
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const probe = new Date(year, month - 1, day);
+  if (
+    probe.getFullYear() !== year ||
+    probe.getMonth() !== month - 1 ||
+    probe.getDate() !== day
+  ) {
+    return null;
+  }
+  return { year, month, day };
+}
+
+/** Completed years of age from a stored date of birth, as of `asOf` (local calendar). */
+export function applicantAgeFromDateOfBirth(
+  dateOfBirth: string,
+  asOf: Date = new Date()
+): string {
+  const parts = parseDateOfBirthParts(dateOfBirth);
+  if (!parts) return "";
+  let age = asOf.getFullYear() - parts.year;
+  const asOfMonth = asOf.getMonth() + 1;
+  const asOfDay = asOf.getDate();
+  if (asOfMonth < parts.month || (asOfMonth === parts.month && asOfDay < parts.day)) {
+    age -= 1;
+  }
+  if (age < 0 || age > 150) return "";
+  return String(age);
+}
+
+export function officeAddressFromApplicantRecord(
+  rec: Record<string, unknown> | null | undefined
+): string {
+  if (!rec) return "";
+  return (
+    joinApplicantAddressLines(rec.address_line1, rec.address_line2, rec.address_line3) ||
+    joinApplicantAddressLines(rec.addressLine1, rec.addressLine2, rec.addressLine3)
+  );
+}
+
+export function residentialAddressFromApplicantRecord(
+  rec: Record<string, unknown> | null | undefined
+): string {
+  const stored = personalIdentificationStorageFieldsFromRecord(rec);
+  return stored.residential_address || "";
 }
 
 /** Person name from an applicant row / owner profile. Ignores firm `name`. */
@@ -211,7 +327,12 @@ export function serializeApplicantRowForStorage(
   const user_id = pickText(row.user_id, row.userId);
   const applicantType = pickText(row.applicantType, row.applicant_type);
   const name = pickText(row.name) || "-";
-  const residentialRaw = pickText(row.residentialAddress, row.residential_address, row.address);
+  const identityFields = personalIdentificationStorageFieldsFromRecord(row);
+  const residentialRaw = pickText(
+    row.residentialAddress,
+    identityFields.residential_address ? "" : row.residential_address,
+    row.address
+  );
 
   let line1 = pickText(row.address_line1, row.addressLine1);
   let line2 = pickText(row.address_line2, row.addressLine2);
@@ -268,6 +389,7 @@ export function serializeApplicantRowForStorage(
   if (lastName) out.last_name = lastName;
   const salutation = pickText(row.salutation, row.Salutation);
   if (salutation) out.salutation = salutation;
+  Object.assign(out, identityFields);
 
   return out;
 }

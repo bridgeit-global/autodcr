@@ -14,6 +14,7 @@ import CustomSelect from "@/app/components/CustomSelect";
 import {
   addressLinesFromResidential,
   formatCityPincode,
+  personalIdentificationStorageFieldsFromRecord,
   pickEntityNameFromUserMeta,
   resolveAddressLinesWithCityPincode,
   serializeApplicantRosterForStorage,
@@ -73,6 +74,13 @@ type ApplicantRow = {
   middle_name?: string;
   last_name?: string;
   salutation?: string;
+  aadhaar_no?: string;
+  date_of_birth?: string;
+  occupation?: string;
+  residential_address_line1?: string;
+  residential_address_line2?: string;
+  residential_address_line3?: string;
+  residential_address?: string;
 };
 
 type ConsultantDirectoryEntry = {
@@ -95,6 +103,13 @@ type ConsultantDirectoryEntry = {
   first_name?: string;
   middle_name?: string;
   last_name?: string;
+  aadhaar_no?: string;
+  date_of_birth?: string;
+  occupation?: string;
+  residential_address_line1?: string;
+  residential_address_line2?: string;
+  residential_address_line3?: string;
+  residential_address?: string;
 };
 
 const APPLICANT_TYPE_OPTIONS = [
@@ -341,6 +356,7 @@ const mapStoredApplicantsToRows = (applicantsList: unknown[]): ApplicantRow[] =>
     first_name: pickText(app.first_name, app.firstName) || undefined,
     middle_name: pickText(app.middle_name, app.middleName) || undefined,
     last_name: pickText(app.last_name, app.lastName) || undefined,
+    ...personalIdentificationStorageFieldsFromRecord(app as Record<string, unknown>),
   }));
 
 const mapRosterJsonToApplicantRows = (rows: unknown[]): ApplicantRow[] =>
@@ -385,6 +401,7 @@ const mapRosterJsonToApplicantRows = (rows: unknown[]): ApplicantRow[] =>
         first_name: pickText(row.first_name, row.firstName) || undefined,
         middle_name: pickText(row.middle_name, row.middleName) || undefined,
         last_name: pickText(row.last_name, row.lastName) || undefined,
+        ...personalIdentificationStorageFieldsFromRecord(row),
       };
     })
   );
@@ -708,6 +725,12 @@ export default function ApplicantDetailsPage() {
             pickText(row.middle_name, row.user_metadata?.middle_name) || undefined,
           last_name:
             pickText(row.last_name, row.user_metadata?.last_name) || undefined,
+          ...personalIdentificationStorageFieldsFromRecord({
+            ...(row.user_metadata && typeof row.user_metadata === "object"
+              ? (row.user_metadata as Record<string, unknown>)
+              : {}),
+            ...row,
+          }),
         };
         }) ?? [];
 
@@ -721,7 +744,11 @@ export default function ApplicantDetailsPage() {
             !entry.address_line1 ||
             !entry.entity_name ||
             !entry.registrationNumber ||
-            !entry.licenseIssueDate)
+            !entry.licenseIssueDate ||
+            !entry.aadhaar_no ||
+            !entry.date_of_birth ||
+            !entry.occupation ||
+            !entry.residential_address_line1)
       );
       if (needsEnrichment.length > 0) {
         try {
@@ -746,6 +773,12 @@ export default function ApplicantDetailsPage() {
                   entity_name?: string;
                   registration_number?: string;
                   license_issue_date?: string;
+                  aadhaar_no?: string;
+                  date_of_birth?: string;
+                  occupation?: string;
+                  residential_address_line1?: string;
+                  residential_address_line2?: string;
+                  residential_address_line3?: string;
                 }
               >;
             };
@@ -771,6 +804,11 @@ export default function ApplicantDetailsPage() {
               entry.licenseIssueDate =
                 pickText(entry.licenseIssueDate, profile.license_issue_date) ||
                 entry.licenseIssueDate;
+              Object.assign(
+                entry,
+                personalIdentificationStorageFieldsFromRecord(profile),
+                personalIdentificationStorageFieldsFromRecord(entry)
+              );
               entry.address = composeAddress(
                 line1,
                 line2,
@@ -820,6 +858,10 @@ export default function ApplicantDetailsPage() {
                     pickText(entry.address_line3, previous.address_line3) || undefined,
                   city: pickText(entry.city, previous.city) || undefined,
                   pincode: pickText(entry.pincode, previous.pincode) || undefined,
+                  ...personalIdentificationStorageFieldsFromRecord({
+                    ...previous,
+                    ...entry,
+                  }),
                   address:
                     pickText(entry.address, previous.address) || entry.address,
                 },
@@ -1036,6 +1078,9 @@ export default function ApplicantDetailsPage() {
               ),
             }
           : {}),
+        ...personalIdentificationStorageFieldsFromRecord(
+          userMetadata as Record<string, unknown>
+        ),
       };
 
       const reindexed = prev.map((a, idx) => ({ ...a, id: idx + 2 }));
@@ -1270,6 +1315,7 @@ export default function ApplicantDetailsPage() {
         first_name: pickText(meta.first_name) || undefined,
         middle_name: pickText(meta.middle_name) || undefined,
         last_name: pickText(meta.last_name) || undefined,
+        ...personalIdentificationStorageFieldsFromRecord(meta),
       };
       setDirectoryOptions((prev) => {
         if (prev.some((e) => e.id === entry.id)) {
@@ -1388,7 +1434,12 @@ export default function ApplicantDetailsPage() {
         Boolean(row.user_id?.trim()) &&
         (!pickText(row.entity_name) ||
           !pickText(row.first_name) ||
-          !pickText(row.last_name))
+          !pickText(row.last_name) ||
+          ((row.applicantType === "Owner" || row.applicantType === "Developer") &&
+            (!pickText(row.aadhaar_no) ||
+              !pickText(row.date_of_birth) ||
+              !pickText(row.occupation) ||
+              !pickText(row.residential_address_line1))))
     );
     if (rowsNeedingProfile.length > 0) {
       try {
@@ -1408,6 +1459,12 @@ export default function ApplicantDetailsPage() {
                 first_name?: string;
                 middle_name?: string;
                 last_name?: string;
+                aadhaar_no?: string;
+                date_of_birth?: string;
+                occupation?: string;
+                residential_address_line1?: string;
+                residential_address_line2?: string;
+                residential_address_line3?: string;
               }
             >;
           };
@@ -1424,6 +1481,8 @@ export default function ApplicantDetailsPage() {
                 middle_name:
                   pickText(row.middle_name) || pickText(profile.middle_name) || row.middle_name,
                 last_name: pickText(row.last_name) || pickText(profile.last_name) || row.last_name,
+                ...personalIdentificationStorageFieldsFromRecord(profile),
+                ...personalIdentificationStorageFieldsFromRecord(row),
               };
             }),
           };
@@ -1564,6 +1623,9 @@ export default function ApplicantDetailsPage() {
       ...(pickText(selectedDirectoryEntry?.last_name)
         ? { last_name: pickText(selectedDirectoryEntry?.last_name) }
         : {}),
+      ...personalIdentificationStorageFieldsFromRecord(
+        selectedDirectoryEntry as Record<string, unknown> | undefined
+      ),
     };
 
     const isAddingOwner = isPrincipalApplicantType(data.applicantType);
