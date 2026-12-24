@@ -1,6 +1,12 @@
 /**
- * Personal Identification Information values from the linked user's raw_user_meta_data.
+ * Personal Identification Information values from the owner applicant_details row.
  */
+
+import {
+  officeAddressFromApplicantRecord,
+  personalIdentificationStorageFieldsFromRecord,
+  residentialAddressFromApplicantRecord,
+} from "@/app/utils/applicantRecordFields";
 
 type Fields = Record<string, string | undefined>;
 
@@ -8,15 +14,6 @@ function text(value: unknown): string {
   return typeof value === "string" || typeof value === "number"
     ? String(value).replace(/\r\n?/g, "\n").trim()
     : "";
-}
-
-function firstText(meta: Record<string, unknown> | null | undefined, keys: string[]): string {
-  if (!meta) return "";
-  for (const key of keys) {
-    const value = text(meta[key]);
-    if (value) return value;
-  }
-  return "";
 }
 
 export function formatPersonalIdentificationDateOfBirth(value: string): string {
@@ -39,42 +36,70 @@ export function isPersonalIdentificationHtml(html: string | null | undefined): b
   );
 }
 
-/** Map Aadhaar, date of birth, occupation, office address, and residential address. */
-export function applyPersonalIdentificationMetadata(
+function pickOwnerApplicantRecord(
+  applicants: unknown
+): Record<string, unknown> | null {
+  if (!Array.isArray(applicants)) return null;
+  const row = applicants.find((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+    const type = String(
+      (item as Record<string, unknown>).applicantType ??
+        (item as Record<string, unknown>).applicant_type ??
+        ""
+    ).toLowerCase();
+    return type.includes("owner") || type.includes("developer");
+  });
+  return row && typeof row === "object" ? (row as Record<string, unknown>) : null;
+}
+
+export function ownerApplicantRecordFromDetails(
+  applicantDetails: unknown
+): Record<string, unknown> | null {
+  if (!applicantDetails || typeof applicantDetails !== "object") return null;
+  if (Array.isArray(applicantDetails)) return pickOwnerApplicantRecord(applicantDetails);
+  return pickOwnerApplicantRecord(
+    (applicantDetails as { applicants?: unknown }).applicants
+  );
+}
+
+/** Map Aadhaar, date of birth, occupation, office address, and residential address from the owner roster row. */
+export function applyPersonalIdentificationFromApplicant(
   fields: Fields,
-  meta: Record<string, unknown> | null | undefined
+  applicant: Record<string, unknown> | null | undefined
 ): Fields {
   const next: Fields = { ...fields };
   const set = (token: string, value: string) => {
     next[`{{${token}}}`] = value;
     next[token] = value;
   };
+  const identity = personalIdentificationStorageFieldsFromRecord(applicant);
 
-  set("AADHAR", firstText(meta, ["aadhaar_no", "aadhar_no", "aadhaarNo"]));
+  set("AADHAR", identity.aadhaar_no || "");
   set(
     "DATE_OF_BIRTH",
-    formatPersonalIdentificationDateOfBirth(firstText(meta, ["date_of_birth", "dateOfBirth", "dob"]))
+    formatPersonalIdentificationDateOfBirth(identity.date_of_birth || "")
   );
-  set("OCCUPATION", firstText(meta, ["occupation"]));
-
-  const officeLines = joinLines([
-    firstText(meta, ["address_line1", "addressLine1"]) || fieldValue(fields, "OWNER_ADDRESS_LINE_1"),
-    firstText(meta, ["address_line2", "addressLine2"]) || fieldValue(fields, "OWNER_ADDRESS_LINE_2"),
-    firstText(meta, ["address_line3", "addressLine3"]) || fieldValue(fields, "OWNER_ADDRESS_LINE_3"),
-  ]);
-  set("OFFICE_ADDRESS", officeLines || firstText(meta, ["office_address", "officeAddress"]));
-
-  const residentialLines = joinLines([
-    firstText(meta, ["residential_address_line1", "residentialAddressLine1"]),
-    firstText(meta, ["residential_address_line2", "residentialAddressLine2"]),
-    firstText(meta, ["residential_address_line3", "residentialAddressLine3"]),
-  ]);
+  set("OCCUPATION", identity.occupation || "");
   set(
-    "RESIDENTIAL_ADDRESS",
-    residentialLines || firstText(meta, ["residential_address", "residentialAddress"])
+    "OFFICE_ADDRESS",
+    officeAddressFromApplicantRecord(applicant) ||
+      joinLines([
+        fieldValue(fields, "OWNER_ADDRESS_LINE_1"),
+        fieldValue(fields, "OWNER_ADDRESS_LINE_2"),
+        fieldValue(fields, "OWNER_ADDRESS_LINE_3"),
+      ])
   );
+  set("RESIDENTIAL_ADDRESS", residentialAddressFromApplicantRecord(applicant));
 
   return next;
+}
+
+/** @deprecated Use applyPersonalIdentificationFromApplicant. */
+export function applyPersonalIdentificationMetadata(
+  fields: Fields,
+  applicant: Record<string, unknown> | null | undefined
+): Fields {
+  return applyPersonalIdentificationFromApplicant(fields, applicant);
 }
 
 function escapeHtml(value: string): string {

@@ -10,6 +10,13 @@ import { primaryApplicantLabelFromRoster } from "@/app/utils/projectAccess";
 import { lookupPlotWardOffice } from "@/app/utils/plotDropdownMapping";
 import { clientHonorificFromApplicant } from "@/app/utils/personSalutation";
 import { getProjectBaseTitle } from "@/app/utils/projectTitleProposal";
+import {
+  applicantAgeFromDateOfBirth,
+  officeAddressFromApplicantRecord,
+  personalIdentificationStorageFieldsFromRecord,
+  residentialAddressFromApplicantRecord,
+} from "@/app/utils/applicantRecordFields";
+import { formatPersonalIdentificationDateOfBirth } from "@/app/utils/personalIdentificationFields";
 
 /**
  * Fact-sheet / concession "Name of Consultants" tokens — pick by role, not the
@@ -2853,6 +2860,38 @@ export function resolveCatalogPlaceholderValue(
   const consultantName = resolveConsultantNameByPlaceholderId(placeholder.id, applicants);
   if (consultantName !== null) return consultantName;
 
+  if (placeholder.id === "applicant_age" || placeholder.token === "{{APPLICANT_AGE}}") {
+    const row = pickApplicant(applicants, null, true);
+    if (!row) return "";
+    const identity = personalIdentificationStorageFieldsFromRecord(row);
+    return applicantAgeFromDateOfBirth(identity.date_of_birth || "");
+  }
+
+  if (
+    placeholder.id === "aadhar" ||
+    placeholder.id === "date_of_birth" ||
+    placeholder.id === "occupation" ||
+    placeholder.id === "residential_address" ||
+    placeholder.token === "{{AADHAR}}" ||
+    placeholder.token === "{{DATE_OF_BIRTH}}" ||
+    placeholder.token === "{{OCCUPATION}}" ||
+    placeholder.token === "{{RESIDENTIAL_ADDRESS}}"
+  ) {
+    const row = pickApplicant(applicants, null, true);
+    if (!row) return "";
+    const identity = personalIdentificationStorageFieldsFromRecord(row);
+    if (placeholder.id === "aadhar" || placeholder.token === "{{AADHAR}}") {
+      return identity.aadhaar_no || "";
+    }
+    if (placeholder.id === "date_of_birth" || placeholder.token === "{{DATE_OF_BIRTH}}") {
+      return formatPersonalIdentificationDateOfBirth(identity.date_of_birth || "");
+    }
+    if (placeholder.id === "occupation" || placeholder.token === "{{OCCUPATION}}") {
+      return identity.occupation || "";
+    }
+    return residentialAddressFromApplicantRecord(row);
+  }
+
   if (placeholder.source_table === "computed") {
     if (
       placeholder.source_column === "current_date" ||
@@ -3105,6 +3144,9 @@ export function resolveCatalogPlaceholderValue(
     const row = pickApplicant(applicants, null, true);
     if (!row) return "";
     const key = placeholder.source_column || "";
+    if (key === "address_lines") {
+      return officeAddressFromApplicantRecord(row);
+    }
     if (key === "name") {
       const first = stringifyCatalogValue(row.first_name ?? row.firstName);
       const middle = stringifyCatalogValue(row.middle_name ?? row.middleName);

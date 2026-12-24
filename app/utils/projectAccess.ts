@@ -2,6 +2,7 @@
 
 import {
   formatCityPincode,
+  personalIdentificationStorageFieldsFromRecord,
   pickEntityNameFromUserMeta,
   resolveAddressLinesWithCityPincode,
 } from "@/app/utils/applicantRecordFields";
@@ -194,6 +195,12 @@ export type SessionUserMeta = UserMetadataLike & {
   registration_date?: string;
   pan_no?: string;
   pan?: string;
+  aadhaar_no?: string;
+  date_of_birth?: string;
+  occupation?: string;
+  residential_address_line1?: string;
+  residential_address_line2?: string;
+  residential_address_line3?: string;
   entity_type?: string;
   entity_name?: string;
   entityName?: string;
@@ -334,6 +341,9 @@ export function buildOwnerApplicantRow(
     ...(meta?.first_name?.trim() ? { first_name: meta.first_name.trim() } : {}),
     ...(meta?.middle_name?.trim() ? { middle_name: meta.middle_name.trim() } : {}),
     ...(meta?.last_name?.trim() ? { last_name: meta.last_name.trim() } : {}),
+    ...personalIdentificationStorageFieldsFromRecord(
+      meta as Record<string, unknown> | null | undefined
+    ),
     letterhead_url: meta?.letterhead_url?.trim() || meta?.letterheadUrl?.trim() || undefined,
     letterheadUrl: meta?.letterhead_url?.trim() || meta?.letterheadUrl?.trim() || undefined,
     ...(() => {

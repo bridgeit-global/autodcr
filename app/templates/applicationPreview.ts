@@ -2365,6 +2365,37 @@ function htmlMarkupForLayoutDetection(html: string): string {
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
 }
 
+/** Height of `.stamp-paper-top` from the template (front reserved band). */
+function stampPaperReservedTopHeight(html: string): string {
+  const block = html.match(/\.stamp-paper-top\s*\{([^}]*)\}/i);
+  const decl = block?.[1] ?? "";
+  const height = decl.match(/(?:^|;)\s*(?:min-)?height\s*:\s*([^;]+)/i);
+  const raw = height?.[1]?.trim() ?? "";
+  if (/^[\d.]+(?:mm|cm|pt|px|in)$/i.test(raw)) return raw;
+  return "131.5mm";
+}
+
+/** Paged.js `@page` margins need a single length — `calc()` is dropped. */
+function addCssLengths(a: string, b: string): string {
+  const toMm = (value: string): number | null => {
+    const match = value.trim().match(/^([\d.]+)(mm|cm|pt|px|in)$/i);
+    if (!match) return null;
+    const n = Number(match[1]);
+    if (!Number.isFinite(n)) return null;
+    const unit = match[2].toLowerCase();
+    if (unit === "mm") return n;
+    if (unit === "cm") return n * 10;
+    if (unit === "pt") return (n * 25.4) / 72;
+    if (unit === "px") return (n * 25.4) / 96;
+    if (unit === "in") return n * 25.4;
+    return null;
+  };
+  const left = toMm(a);
+  const right = toMm(b);
+  if (left == null || right == null) return a;
+  return `${(left + right).toFixed(2)}mm`;
+}
+
 function injectPaginatedStyles(
   html: string,
   templateType?: TemplateType,
@@ -2565,6 +2596,13 @@ function injectPaginatedStyles(
         : letterLayout
           ? "42pt"
           : "18pt";
+  /* Stamp paper is a two-page sheet: page 1 uses the HTML spacer; page 2
+     (the back) gets the same top reserve via @page :nth(2). Page 3+ is
+     overflow after the stamp sheet and keeps the normal top margin. */
+  const resolvedPageMarginTop = pageMarginTop;
+  const stampPaperBackMarginTop = useStampPaperMargins
+    ? addCssLengths(pageMarginTop, stampPaperReservedTopHeight(html))
+    : pageMarginTop;
 
   /*
    * User-placed content area (letterhead_content_inset). Legacy profiles with no
@@ -3090,7 +3128,7 @@ ${applicationLetterTypographyRootCss()}
      letterhead branding/footer and naturally continues on page 2. */
   @page {
     size: ${pageSizeCss};
-    margin: ${pageMarginTop} ${pageMarginRight} ${resolvedPageMarginBottom} ${pageMarginLeft};
+    margin: ${resolvedPageMarginTop} ${pageMarginRight} ${resolvedPageMarginBottom} ${pageMarginLeft};
     @bottom-center {
       content: "Page " counter(page) " of " counter(pages);
       font-family: 'Carlito', 'Calibri', 'Helvetica', sans-serif;
@@ -3105,9 +3143,16 @@ ${applicationLetterTypographyRootCss()}
   @page :first {
     margin: ${resolvedPageMarginTopFirst} ${pageMarginRight} ${resolvedPageMarginBottom} ${pageMarginLeft};
   }
+  ${
+    useStampPaperMargins
+      ? `@page :nth(2) {
+    margin: ${stampPaperBackMarginTop} ${pageMarginRight} ${resolvedPageMarginBottom} ${pageMarginLeft};
+  }`
+      : ""
+  }
   @page WordSection1 {
     size: ${pageSizeCss};
-    margin: ${pageMarginTop} ${pageMarginRight} ${resolvedPageMarginBottom} ${pageMarginLeft};
+    margin: ${resolvedPageMarginTop} ${pageMarginRight} ${resolvedPageMarginBottom} ${pageMarginLeft};
     @bottom-center {
       content: "Page " counter(page) " of " counter(pages);
       font-family: 'Carlito', 'Calibri', 'Helvetica', sans-serif;
@@ -3120,6 +3165,13 @@ ${applicationLetterTypographyRootCss()}
   }
   @page WordSection1:first {
     margin: ${resolvedPageMarginTopFirst} ${pageMarginRight} ${resolvedPageMarginBottom} ${pageMarginLeft};
+  }
+  ${
+    useStampPaperMargins
+      ? `@page WordSection1:nth(2) {
+    margin: ${stampPaperBackMarginTop} ${pageMarginRight} ${resolvedPageMarginBottom} ${pageMarginLeft};
+  }`
+      : ""
   }
 
   /*

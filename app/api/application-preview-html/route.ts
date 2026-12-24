@@ -20,8 +20,9 @@ import { enrichConsultantAppointmentFields } from "@/app/utils/enrichConsultantA
 import { normalizeSalutation } from "@/app/utils/personSalutation";
 import { personalIdentificationDesignationFromMeta } from "@/app/utils/applicantRecordFields";
 import {
-  applyPersonalIdentificationMetadata,
+  applyPersonalIdentificationFromApplicant,
   isPersonalIdentificationHtml,
+  ownerApplicantRecordFromDetails,
   renderPersonalIdentificationFields,
 } from "@/app/utils/personalIdentificationFields";
 import {
@@ -261,7 +262,27 @@ async function fillPersonalIdentificationDesignation(
   }
 }
 
-/** PII identity and address fields from raw_user_meta_data of projects.user_id. */
+async function loadOwnerApplicantRecord(
+  projectId: string
+): Promise<Record<string, unknown> | null> {
+  if (!supabaseUrl || !supabaseServiceRoleKey) return null;
+  const admin = createClient(supabaseUrl, supabaseServiceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data: roster } = await admin.rpc("get_applicant_details_for_project", {
+    p_project_id: projectId.trim(),
+  });
+  const fromRpc = ownerApplicantRecordFromDetails(roster);
+  if (fromRpc) return fromRpc;
+  const { data: project } = await admin
+    .from("projects")
+    .select("applicant_details")
+    .eq("id", projectId.trim())
+    .maybeSingle();
+  return ownerApplicantRecordFromDetails(project?.applicant_details);
+}
+
+/** PII identity and address fields from the owner applicant_details row. */
 async function fillPersonalIdentificationFields(
   fields: Record<string, string | undefined>,
   projectId: string | undefined,
@@ -269,11 +290,11 @@ async function fillPersonalIdentificationFields(
 ): Promise<Record<string, string | undefined>> {
   if (!isPersonalIdentificationHtml(html) || !projectId?.trim()) return fields;
   try {
-    const meta = await loadProjectUserMetadata(projectId);
-    return applyPersonalIdentificationMetadata(fields, meta);
+    const applicant = await loadOwnerApplicantRecord(projectId);
+    return applyPersonalIdentificationFromApplicant(fields, applicant);
   } catch (err) {
     console.warn("[application-preview-html] identification fields fill failed:", err);
-    return applyPersonalIdentificationMetadata(fields, null);
+    return applyPersonalIdentificationFromApplicant(fields, null);
   }
 }
 
