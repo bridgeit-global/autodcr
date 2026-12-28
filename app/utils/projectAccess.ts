@@ -1,5 +1,6 @@
 /** Project-level access: owner vs appointed architect delegate. */
 
+import { isNocasSurveyorType } from "@/app/utils/nocasSurveyorType";
 import {
   formatCityPincode,
   personalIdentificationStorageFieldsFromRecord,
@@ -126,6 +127,7 @@ export function isLicensedSurveyorConsultantRole(meta: UserMetadataLike): boolea
   if (!meta) return false;
   if (meta.role !== "Consultant") return false;
   const t = (meta.consultant_type ?? "").trim().toLowerCase();
+  if (isNocasSurveyorType(t)) return false;
   return (
     t === "licensed surveyor" ||
     t === "licence surveyor" ||
@@ -425,6 +427,7 @@ export function ensureOwnerInApplicantRoster(
 
 function isLeadConsultantApplicantType(type: string): boolean {
   const t = type.trim().toLowerCase();
+  if (isNocasSurveyorType(t)) return false;
   return (
     t.includes("architect") ||
     t.includes("licensed surveyor") ||

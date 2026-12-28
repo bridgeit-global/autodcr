@@ -23,9 +23,12 @@ import {
   formatVillageDivisionForPlot,
 } from "@/app/utils/applicationCatalog";
 import {
+  applicantTypeMatchesConsultant,
   templateConsultantApplicantKeywords,
   templateTypeToPdfTokenSuffix,
+  type ConsultantLookupType,
 } from "@/app/utils/consultantTemplateTokens";
+import { NOCAS_SURVEYOR_TYPE } from "@/app/utils/nocasSurveyorType";
 import {
   applyWardToOfficerName,
   CORRESPONDENCE_AUTHORITY_ALL,
@@ -54,6 +57,7 @@ import {
 import { supabase } from "@/app/utils/supabase";
 import {
   applyCatalogFieldOverrides,
+  catalogApplicantTypeForDocument,
   catalogDocumentLetterheadSource,
   catalogDocumentShowsLetterhead,
   catalogPlaceholderFieldMap,
@@ -338,25 +342,29 @@ export function templateTypeForLetterheadSource(
   letterheadSource: CatalogLetterheadSource,
   doc?: Pick<ApplicationCatalogDocument, "slug" | "category" | "html"> | null,
   fallbackTemplateType?: TemplateType
-): TemplateType {
+): ConsultantLookupType {
   if (letterheadSource === "architect_or_ls") return "Architect";
   if (letterheadSource === "owner") return fallbackTemplateType ?? "Architect";
   const haystack = [doc?.category, doc?.slug, doc?.html, fallbackTemplateType]
     .filter(Boolean)
     .join(" ");
+  // AAI Site Elevation is signed on the NOCAS surveyor letterhead, not Architect.
+  if (
+    /site_elevation_coordinates|site-elevation-coordinates/i.test(haystack)
+  ) {
+    return NOCAS_SURVEYOR_TYPE;
+  }
   return mapSelectedApplicationToTemplate(haystack);
 }
 
 export function pickConsultantLookupUserIdsFromProject(
-  templateType: TemplateType,
+  templateType: ConsultantLookupType,
   projectData: ApplicationPreviewSource["projectData"]
 ): string[] {
   const applicants = projectData?.applicant_details?.applicants || [];
-  const keywords = templateConsultantApplicantKeywords(templateType);
-  const row = applicants.find((a) => {
-    const t = (a.applicantType || a.applicant_type || "").toLowerCase();
-    return keywords.some((k) => t.includes(k));
-  });
+  const row = applicants.find((a) =>
+    applicantTypeMatchesConsultant(a.applicantType || a.applicant_type || "", templateType)
+  );
   const uid =
     row && typeof row.user_id === "string" ? row.user_id.trim() : "";
   if (uid) return [uid];
@@ -573,13 +581,12 @@ export function mapToPdfFieldValues(
     isOwnerApplicantType(applicant.applicantType || applicant.applicant_type || "")
   );
   const isLicensedSurveyorLetter = templateType === "Licensed Surveyor";
-  const consultantKeywords = templateType
-    ? templateConsultantApplicantKeywords(templateType)
-    : templateConsultantApplicantKeywords("Architect");
-  const primaryConsultantApplicant = applicants.find((applicant) => {
-    const type = (applicant.applicantType || applicant.applicant_type || "").toLowerCase();
-    return consultantKeywords.some((keyword) => type.includes(keyword));
-  });
+  const primaryConsultantApplicant = applicants.find((applicant) =>
+    applicantTypeMatchesConsultant(
+      applicant.applicantType || applicant.applicant_type || "",
+      templateType || "Architect"
+    )
+  );
   const architectApplicant = applicants.find((applicant) =>
     (applicant.applicantType || applicant.applicant_type || "").toLowerCase().includes("architect")
   );
@@ -948,7 +955,7 @@ export function mapToPdfFieldValues(
   ) {
     console.log("[fire-preview-debug]", {
       templateType,
-      consultantKeywords,
+      consultantKeywords: templateConsultantApplicantKeywords(templateType),
       primaryConsultantApplicant,
       consultantAddressLine1,
       consultantAddressLine2,
@@ -4476,7 +4483,10 @@ export async function fetchApplicationPreviewHtmlRaw(
         consultant_lbs_expiry: source?.lbsExpiryDate ?? null,
         application_created_at: source?.applicationCreatedAt ?? null,
       },
-      source?.resolvedApplicantType
+      catalogApplicantTypeForDocument(
+        preloadedDoc,
+        source?.resolvedApplicantType
+      )
     );
     Object.assign(formValues, catalogFields);
     applyCatalogFieldOverrides(formValues, source?.fieldOverrides, preloadedPlaceholders);
@@ -4528,7 +4538,7 @@ export async function fetchApplicationPreviewHtmlRaw(
             consultant_lbs_expiry: source?.lbsExpiryDate ?? null,
             application_created_at: source?.applicationCreatedAt ?? null,
           },
-          catalogType.applicant_type
+          catalogApplicantTypeForDocument(variantDoc, catalogType.applicant_type)
         );
         Object.assign(formValues, catalogFields);
         applyCatalogFieldOverrides(formValues, source?.fieldOverrides, placeholders);

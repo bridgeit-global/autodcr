@@ -247,6 +247,8 @@ const ProfileModal: React.FC<Props> = ({ open, onClose }) => {
         return { label: "Site Supervisor License No:", value: userMetadata.site_supervisor_license_no || "" };
       } else if (consultantType === "Licensed Surveyor") {
         return { label: "LBS License No:", value: userMetadata.lbs_license_no || "" };
+      } else if (consultantType === "Licensed Surveyor - NOCAS") {
+        return { label: "License No:", value: userMetadata.nocas_surveyor_license_no || "" };
       } else if (consultantType === "MEP Consultant") {
         return { label: "Electrical License No:", value: userMetadata.electrical_license_no || "" };
       } else if (consultantType === "Plumber") {

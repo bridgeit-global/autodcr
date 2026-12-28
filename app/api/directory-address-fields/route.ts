@@ -4,6 +4,7 @@ import {
   getOwnerRegistrationNumberFromMetadata,
   OWNER_REGISTRATION_META_BY_TYPE,
 } from "@/app/utils/ownerRegistrationShared";
+import { isNocasSurveyorType } from "@/app/utils/nocasSurveyorType";
 import { getSupabasePublicUrl } from "@/app/utils/supabaseEnv";
 
 type AddressFields = {
@@ -78,7 +79,9 @@ function addressFieldsFromMeta(meta: Record<string, unknown>): AddressFields {
     address,
     entity_name,
     entity_type,
-    registration_number: getOwnerRegistrationNumberFromMetadata(meta, entity_type),
+    registration_number: isNocasSurveyorType(meta.consultant_type)
+      ? pickText(meta.nocas_surveyor_license_no)
+      : getOwnerRegistrationNumberFromMetadata(meta, entity_type),
     license_issue_date: licenseIssueDateFromMeta(meta),
     first_name: pickText(meta.first_name, meta.firstName),
     middle_name: pickText(meta.middle_name, meta.middleName),

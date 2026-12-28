@@ -55,6 +55,7 @@ const emptyForm = (): FormState => ({
   entityType: "",
   entitySigner: "",
   entityName: "",
+  salutation: "",
   firstName: "",
   middleName: "",
   lastName: "",
@@ -286,6 +287,9 @@ export default function OwnerPartialRegistrationModal({
     }
     if (!isIndividualType(formData.entityType)) {
       require("entityName", "Entity name");
+    }
+    if (!isValidSalutation(formData.salutation)) {
+      next.salutation = "Select Salutation (Mr. or Mrs.)";
     }
     require("firstName", "First name");
     require("lastName", "Last name");
@@ -802,6 +806,22 @@ export default function OwnerPartialRegistrationModal({
                       )}
                     </div>
                   )}
+
+                  <div>
+                    <label className="block font-medium text-black mb-1">
+                      Salutation <span className="text-red-600 font-bold">*</span>
+                    </label>
+                    <CustomSelect
+                      value={formData.salutation || ""}
+                      onChange={(val) => setField("salutation", val)}
+                      options={SALUTATION_OPTIONS}
+                      placeholder="Select Salutation"
+                      className="w-full"
+                    />
+                    {errors.salutation && (
+                      <p className="text-xs text-red-600 mt-1">{errors.salutation}</p>
+                    )}
+                  </div>
 
                   <div>
                     <label className="block font-medium text-black mb-1">

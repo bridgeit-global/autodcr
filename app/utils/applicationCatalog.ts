@@ -2,6 +2,7 @@ import { rememberCatalogDocumentSlug } from "@/app/utils/applicationPdfUrlKeys";
 import type { TemplateType } from "@/app/templates/templateGenerators";
 import { formatCoaExpiryDisplay } from "@/app/utils/coaMetadataDisplay";
 import { findConsultantApplicantInList } from "@/app/utils/consultantTemplateTokens";
+import { isNocasSurveyorType, NOCAS_SURVEYOR_TYPE } from "@/app/utils/nocasSurveyorType";
 import {
   inferLocationFromWard,
   normalizeWard,
@@ -13,7 +14,10 @@ import { getProjectBaseTitle } from "@/app/utils/projectTitleProposal";
 import {
   applicantAgeFromDateOfBirth,
   officeAddressFromApplicantRecord,
+  personNameFromApplicantRecord,
   personalIdentificationStorageFieldsFromRecord,
+  pickCityPincodeFromRecord,
+  resolveAddressLinesWithCityPincode,
   residentialAddressFromApplicantRecord,
 } from "@/app/utils/applicantRecordFields";
 import { formatPersonalIdentificationDateOfBirth } from "@/app/utils/personalIdentificationFields";
@@ -427,6 +431,8 @@ export type CatalogLetterFieldGrid = {
   rowPatterns?: (string | null)[];
   /** Body rows baked into the HTML template. */
   templateRowCount?: number;
+  /** Minimum visible rows (`data-repeatable-min-rows`; default 1). */
+  minRows?: number;
 };
 
 export type CatalogLetterFieldSection = {
@@ -905,6 +911,8 @@ export type CatalogTokenGridLayout = {
   repeatable: boolean;
   /** Per-column mustache with `#` = 1-based row index; null for serial/static cols. */
   rowPatterns: (string | null)[];
+  /** Minimum visible rows from `data-repeatable-min-rows` (default 1). */
+  minRows: number;
 };
 
 /** Draft / override key storing `Record<gridId, visibleRowCount>` as JSON. */
@@ -942,7 +950,39 @@ export type TokenGridRepeatableMeta = {
   id: string;
   rowPatterns: (string | null)[];
   templateRowCount: number;
+  minRows: number;
 };
+
+/** Floor for repeatable grids; HTML `data-repeatable-min-rows` when set. */
+export function repeatableGridMinRows(
+  layout?: { minRows?: number | null } | null
+): number {
+  const n = Math.floor(Number(layout?.minRows ?? 1));
+  return Number.isFinite(n) && n >= 1 ? n : 1;
+}
+
+/** Visible row count for a repeatable grid, never below its HTML/layout minimum. */
+export function visibleRepeatableGridRowCount(
+  layout: { id: string; minRows?: number | null },
+  counts?: Record<string, number> | null
+): number {
+  const minRows = repeatableGridMinRows(layout);
+  const raw = counts?.[layout.id];
+  const n = typeof raw === "number" && Number.isFinite(raw) ? Math.floor(raw) : minRows;
+  return Math.max(minRows, n);
+}
+
+function parseRepeatableMinRowsValue(raw: unknown): number {
+  const n = Math.floor(Number(raw));
+  return Number.isFinite(n) && n >= 1 ? n : 1;
+}
+
+function parseRepeatableMinRowsFromTableHtml(tableHtml: string): number {
+  const match = tableHtml.match(
+    /\bdata-repeatable-min-rows\s*=\s*(?:"(\d+)"|'(\d+)'|(\d+))/i
+  );
+  return parseRepeatableMinRowsValue(match?.[1] || match?.[2] || match?.[3]);
+}
 
 export function serializeTokenGridRepeatableMeta(
   layouts: CatalogTokenGridLayout[]
@@ -953,6 +993,7 @@ export function serializeTokenGridRepeatableMeta(
       id: layout.id,
       rowPatterns: layout.rowPatterns,
       templateRowCount: layout.rowTokens.length,
+      minRows: repeatableGridMinRows(layout),
     }));
   return JSON.stringify(meta);
 }
@@ -978,7 +1019,8 @@ export function parseTokenGridRepeatableMeta(
           1,
           Math.floor(Number(row.templateRowCount) || 1)
         );
-        return { id, rowPatterns, templateRowCount };
+        const minRows = parseRepeatableMinRowsValue(row.minRows);
+        return { id, rowPatterns, templateRowCount, minRows };
       })
       .filter((item): item is TokenGridRepeatableMeta => item != null);
   } catch {
@@ -1110,7 +1152,7 @@ export function inferVisibleRepeatableRowCount(
     }
     if (any) max = i;
   }
-  return Math.max(1, max);
+  return Math.max(repeatableGridMinRows(layout), max);
 }
 
 function collapseHeaderLabel(raw: string): string {
@@ -1244,6 +1286,9 @@ export function parseCatalogTokenGridLayouts(
       titleHint: titleHintBeforeTable(table),
       repeatable,
       rowPatterns,
+      minRows: parseRepeatableMinRowsValue(
+        table.getAttribute("data-repeatable-min-rows")
+      ),
     });
   });
   return layouts;
@@ -1322,7 +1367,7 @@ export function groupCatalogTokenGridFieldRows(
     const titleHint = layout.titleHint || "Table";
     const templateCount = layout.rowTokens.length;
     const visibleCount = layout.repeatable
-      ? Math.max(1, Math.floor(rowCounts?.[layout.id] ?? 1))
+      ? visibleRepeatableGridRowCount(layout, rowCounts)
       : templateCount;
 
     const cells: (CatalogLetterFieldRow | null)[][] = [];
@@ -1429,6 +1474,7 @@ export function groupCatalogTokenGridFieldRows(
         repeatable: layout.repeatable,
         rowPatterns: layout.rowPatterns,
         templateRowCount: templateCount,
+        minRows: repeatableGridMinRows(layout),
       },
     });
   }
@@ -1639,6 +1685,7 @@ export function applyRepeatableTokenGridRowCountsToHtml(
   layouts: Array<
     Pick<CatalogTokenGridLayout, "id" | "repeatable" | "rowPatterns"> & {
       rowTokens?: (string | null)[][];
+      minRows?: number;
     }
   >,
   counts: Record<string, number> | null | undefined
@@ -1658,7 +1705,14 @@ export function applyRepeatableTokenGridRowCountsToHtml(
     tables.forEach((table, tableIndex) => {
       const layout = layouts.find((l) => l.id === `grid-${tableIndex}`);
       if (!layout?.repeatable) return;
-      const visibleCount = Math.max(1, Math.floor(counts?.[layout.id] ?? 1));
+      const minRows = Math.max(
+        repeatableGridMinRows(layout),
+        parseRepeatableMinRowsValue(table.getAttribute("data-repeatable-min-rows"))
+      );
+      const visibleCount = visibleRepeatableGridRowCount(
+        { id: layout.id, minRows },
+        counts
+      );
       const tbody = table.querySelector("tbody") ?? table;
       const bodyRows = Array.from(tbody.querySelectorAll(":scope > tr")).filter(
         (tr) => !tr.closest("thead") && tr.querySelector("td")
@@ -1726,7 +1780,9 @@ export function applyRepeatableTokenGridRowCountsToHtml(
 function applyRepeatableTokenGridRowCountsToHtmlString(
   html: string,
   layouts: Array<
-    Pick<CatalogTokenGridLayout, "id" | "repeatable" | "rowPatterns">
+    Pick<CatalogTokenGridLayout, "id" | "repeatable" | "rowPatterns"> & {
+      minRows?: number;
+    }
   >,
   counts: Record<string, number> | null | undefined
 ): string {
@@ -1737,7 +1793,14 @@ function applyRepeatableTokenGridRowCountsToHtmlString(
     gridIndex += 1;
     const layout = layouts.find((l) => l.id === `grid-${gridIndex}`);
     if (!layout?.repeatable) return tableHtml;
-    const visibleCount = Math.max(1, Math.floor(counts?.[layout.id] ?? 1));
+    const minRows = Math.max(
+      repeatableGridMinRows(layout),
+      parseRepeatableMinRowsFromTableHtml(tableHtml)
+    );
+    const visibleCount = visibleRepeatableGridRowCount(
+      { id: layout.id, minRows },
+      counts
+    );
     return applyRepeatableCountsToTableHtml(tableHtml, layout, visibleCount);
   });
 }
@@ -1800,6 +1863,7 @@ export function parseRepeatableTokenGridMetaFromHtml(
       id: `grid-${gridIndex}`,
       rowPatterns,
       templateRowCount: rowTokens.length,
+      minRows: parseRepeatableMinRowsFromTableHtml(tableHtml),
     });
   }
   return meta;
@@ -1824,12 +1888,20 @@ export function applyRepeatableTokenGridRowCountsFromPreviewFields(
     meta = parseRepeatableTokenGridMetaFromHtml(html);
   }
   if (!meta.length) return html;
-  const layouts = meta.map((item) => ({
-    id: item.id,
-    repeatable: true as const,
-    rowPatterns: item.rowPatterns,
-  }));
-  // Missing count → 1 (initial Letter-fields UI default).
+  const htmlMeta = parseRepeatableTokenGridMetaFromHtml(html);
+  const layouts = meta.map((item) => {
+    const fromHtml = htmlMeta.find((row) => row.id === item.id);
+    return {
+      id: item.id,
+      repeatable: true as const,
+      rowPatterns: item.rowPatterns,
+      minRows: Math.max(
+        repeatableGridMinRows(item),
+        repeatableGridMinRows(fromHtml)
+      ),
+    };
+  });
+  // Missing count → layout minRows (1 unless HTML sets data-repeatable-min-rows).
   return applyRepeatableTokenGridRowCountsToHtml(html, layouts, counts);
 }
 
@@ -2067,6 +2139,23 @@ export type CatalogLetterheadSource = "owner" | "architect_or_ls" | "consultant"
  * Whose letterhead image to use for this catalog document.
  * Prefers explicit `letterhead_source` from Supabase; falls back to sign[] when unset.
  */
+/**
+ * Roster role used to resolve consultant tokens (firm, name, reg. no.).
+ * AAI Site Elevation is signed by the appointed Licensed Surveyor - NOCAS even though
+ * the AAI NOC type has no applicant_type.
+ */
+export function catalogApplicantTypeForDocument(
+  doc?: Pick<ApplicationCatalogDocument, "slug" | "html" | "category"> | null,
+  fallback?: string | null
+): string | null {
+  const haystack = [doc?.slug, doc?.html, doc?.category].filter(Boolean).join(" ");
+  if (/site_elevation_coordinates|site-elevation-coordinates/i.test(haystack)) {
+    return NOCAS_SURVEYOR_TYPE;
+  }
+  const trimmed = fallback?.trim();
+  return trimmed ? trimmed : null;
+}
+
 export function catalogDocumentLetterheadSource(
   doc?: ApplicationCatalogDocument | null
 ): CatalogLetterheadSource {
@@ -2533,6 +2622,8 @@ export type CatalogProjectSource = {
    * supervision memos (date the application was created).
    */
   application_created_at?: string | null;
+  /** Profile metadata of the appointed Licensed Surveyor - NOCAS. */
+  nocas_surveyor_meta?: JsonRecord | null;
 };
 
 /** Format ISO / Date-parseable value as DD/MM/YYYY for catalog letter dates. */
@@ -2595,6 +2686,9 @@ function pickApplicant(
   const needle = applicantType.trim().toLowerCase();
   return applicants.find((row) => {
     const t = String(row.applicantType ?? row.applicant_type ?? "").toLowerCase();
+    if (isNocasSurveyorType(t) || isNocasSurveyorType(needle)) {
+      return isNocasSurveyorType(t) && isNocasSurveyorType(needle);
+    }
     return t === needle || t.includes(needle);
   });
 }
@@ -2617,6 +2711,135 @@ function resolveConsultantNameByPlaceholderId(
     return null;
   }
   return row ? stringifyCatalogValue(row.name) : "";
+}
+
+/** NOCAS Site Elevation surveyor tokens filled from the appointed Licensed Surveyor - NOCAS. */
+export const NOCAS_SURVEYOR_TOKENS = [
+  "{{NOCAS_SURVEYOR}}",
+  "{{NOCAS_SURVEYOR_ADDRESS}}",
+  "{{NOCAS_SURVEYOR_EMAIL}}",
+  "{{NOCAS_SURVEYOR_MOBILE}}",
+  "{{NOCAS_LICENSE_NO}}",
+  "{{NOCAS_LICENSE_VALIDITY}}",
+] as const;
+
+type NocasSurveyorToken = (typeof NOCAS_SURVEYOR_TOKENS)[number];
+
+export function isNocasSurveyorToken(token: string | null | undefined): token is NocasSurveyorToken {
+  return (NOCAS_SURVEYOR_TOKENS as readonly string[]).includes(token ?? "");
+}
+
+/** First non-empty value; roster rows store "-" for missing data. */
+function pickRosterText(...values: unknown[]): string {
+  for (const value of values) {
+    const text = stringifyCatalogValue(value);
+    if (text && text !== "-") return text;
+  }
+  return "";
+}
+
+export function findNocasSurveyorApplicant(applicants: unknown): JsonRecord | null {
+  return (findConsultantApplicantInList(applicants, NOCAS_SURVEYOR_TYPE) as JsonRecord | undefined) ?? null;
+}
+
+export function nocasSurveyorUserId(row: JsonRecord | null | undefined): string {
+  return row ? pickRosterText(row.user_id, row.userId) : "";
+}
+
+function nocasSurveyorAddressLine(
+  rec: JsonRecord | null | undefined,
+  fallback?: JsonRecord | null
+): string {
+  if (!rec) return "";
+  let lines = [
+    pickRosterText(rec.address_line1, rec.addressLine1),
+    pickRosterText(rec.address_line2, rec.addressLine2),
+    pickRosterText(rec.address_line3, rec.addressLine3),
+  ];
+  if (!lines.some(Boolean)) {
+    const combined = pickRosterText(
+      rec.address,
+      rec.officeAddress,
+      rec.office_address,
+      rec.residentialAddress,
+      rec.residential_address
+    );
+    lines = combined ? [combined.replace(/\s*\r?\n\s*/g, ", ")] : [];
+  }
+  if (!lines.some(Boolean)) return "";
+  const { city, pincode } = pickCityPincodeFromRecord(rec);
+  const spare = pickCityPincodeFromRecord(fallback);
+  const safeCity = pickRosterText(city, spare.city);
+  const safePin = pickRosterText(pincode, spare.pincode);
+  const joined = lines.filter(Boolean).join(", ");
+  const pinDigits = safePin.replace(/\D/g, "");
+  const hasPin = Boolean(pinDigits) && joined.replace(/\s+/g, "").includes(pinDigits);
+  const hasCity = Boolean(safeCity) && joined.toLowerCase().includes(safeCity.toLowerCase());
+  const alreadyLocated = hasPin || (!pinDigits && hasCity);
+  const resolved = resolveAddressLinesWithCityPincode(
+    lines[0] ?? "",
+    lines[1] ?? "",
+    lines[2] ?? "",
+    alreadyLocated ? "" : safeCity,
+    alreadyLocated ? "" : safePin
+  );
+  return [resolved.line1, resolved.line2, resolved.line3]
+    .map((line) => line.replace(/\s*\r?\n\s*/g, ", ").replace(/^-+|-+$/g, "").trim())
+    .filter(Boolean)
+    .join(", ");
+}
+
+/**
+ * NOCAS surveyor values from the project's Licensed Surveyor - NOCAS roster row,
+ * with that person's profile metadata filling any gaps.
+ */
+export function nocasSurveyorFieldsFromApplicant(
+  row: JsonRecord | null | undefined,
+  meta?: JsonRecord | null
+): Record<NocasSurveyorToken, string> {
+  if (!row) {
+    return Object.fromEntries(NOCAS_SURVEYOR_TOKENS.map((token) => [token, ""])) as Record<
+      NocasSurveyorToken,
+      string
+    >;
+  }
+  const profile = meta ?? {};
+  const validity = pickRosterText(
+    row.nocas_surveyor_license_validity,
+    row.nocasSurveyorLicenseValidity,
+    profile.nocas_surveyor_license_validity,
+    profile.nocasSurveyorLicenseValidity
+  );
+  return {
+    "{{NOCAS_SURVEYOR}}": pickRosterText(row.name, personNameFromApplicantRecord(profile)),
+    "{{NOCAS_SURVEYOR_ADDRESS}}":
+      nocasSurveyorAddressLine(row, profile) || nocasSurveyorAddressLine(profile),
+    "{{NOCAS_SURVEYOR_EMAIL}}": pickRosterText(
+      row.email,
+      row.emailAddress,
+      row.email_address,
+      profile.email
+    ),
+    "{{NOCAS_SURVEYOR_MOBILE}}": pickRosterText(
+      row.contactNumber,
+      row.contact_number,
+      row.alternate_phone,
+      row.mobile,
+      profile.alternate_phone,
+      profile.mobile,
+      profile.phone
+    ),
+    "{{NOCAS_LICENSE_NO}}": pickRosterText(
+      row.registrationNumber,
+      row.registrationNo,
+      row.registration_number,
+      row.nocas_surveyor_license_no,
+      profile.nocas_surveyor_license_no
+    ),
+    "{{NOCAS_LICENSE_VALIDITY}}": /^\d{2}\/\d{2}\/\d{4}$/.test(validity)
+      ? validity
+      : formatCoaExpiryDisplay(validity),
+  };
 }
 
 /**
@@ -2859,6 +3082,13 @@ export function resolveCatalogPlaceholderValue(
   // Role-specific consultant names (fact sheet) — even if catalog row is still "computed".
   const consultantName = resolveConsultantNameByPlaceholderId(placeholder.id, applicants);
   if (consultantName !== null) return consultantName;
+
+  if (isNocasSurveyorToken(placeholder.token)) {
+    const surveyor = findNocasSurveyorApplicant(applicants);
+    return nocasSurveyorFieldsFromApplicant(surveyor, project?.nocas_surveyor_meta)[
+      placeholder.token
+    ];
+  }
 
   if (placeholder.id === "applicant_age" || placeholder.token === "{{APPLICANT_AGE}}") {
     const row = pickApplicant(applicants, null, true);
@@ -3188,6 +3418,7 @@ export function resolveCatalogPlaceholderValue(
         row;
     } else if (
       !row &&
+      !isNocasSurveyorType(opts?.applicantType) &&
       (placeholder.id === "consultant_firm" ||
         placeholder.id === "consultant_name" ||
         placeholder.id === "reg_no")
@@ -3207,7 +3438,20 @@ export function resolveCatalogPlaceholderValue(
         : key === "registrationNumber"
           ? row.registrationNumber ?? row.registrationNo
           : row[key] ?? row[camelKey];
-    return stringifyCatalogValue(alt);
+    const value = stringifyCatalogValue(alt);
+    // Individual consultants often have no firm; print the roster name on "For …,".
+    if (!value && key === "entity_name") {
+      return stringifyCatalogValue(row.name);
+    }
+    return value;
+  }
+  if (
+    placeholder.id === "site_address" ||
+    placeholder.token === "{{SITE_ADDRESS}}" ||
+    placeholder.id === "property_address" ||
+    placeholder.token === "{{PROPERTY_ADDRESS}}"
+  ) {
+    return stringifyCatalogValue(project?.project_info?.propertyAddress);
   }
   if (placeholder.source_table === "projects") {
     const path = placeholder.source_column || "";
