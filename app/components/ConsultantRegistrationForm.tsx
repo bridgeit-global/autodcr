@@ -351,6 +351,11 @@ I hereby declare that I have read, understood, and agree to comply with all the 
     competencyClass: "",
     lbsCertificateFile: null as File | null,
     lbsExpiryDate: "",
+
+    // Licensed Surveyor - NOCAS fields
+    nocasSurveyorLicenseNo: "",
+    nocasSurveyorLicenseValidity: "",
+    nocasSurveyorCertificateFile: null as File | null,
     
     // Fire Consultant fields
     fireLicenseNo: "",
@@ -1123,6 +1128,7 @@ I hereby declare that I have read, understood, and agree to comply with all the 
       case "structuralLicenseFile":
       case "siteSupervisorLicenseFile":
       case "lbsCertificateFile":
+      case "nocasSurveyorCertificateFile":
       case "mepExperienceFile":
       case "pheAccreditationFile":
       case "pastNocFile":
@@ -1209,6 +1215,27 @@ I hereby declare that I have read, understood, and agree to comply with all the 
           today.setHours(0, 0, 0, 0);
           if (selected < today) {
             error = "Expiry date cannot be in the past";
+          }
+        }
+        break;
+      // Licensed Surveyor - NOCAS
+      case "nocasSurveyorLicenseNo":
+        if (!String(value || "").trim()) {
+          error = "License No. is required";
+        } else if (!/^[A-Z0-9][A-Z0-9\/\-. ]{2,39}$/i.test(String(value).trim())) {
+          error = "Enter valid License No. (3-40 letters or numbers, / - . allowed)";
+        }
+        break;
+      case "nocasSurveyorLicenseValidity":
+        if (!value) {
+          error = "License Validity is required";
+        } else {
+          const selected = new Date(value as string);
+          selected.setHours(0, 0, 0, 0);
+          const today = new Date();
+          today.setHours(0, 0, 0, 0);
+          if (selected < today) {
+            error = "License Validity cannot be in the past";
           }
         }
         break;
@@ -1524,6 +1551,7 @@ I hereby declare that I have read, understood, and agree to comply with all the 
           "siteSupervisorValidity",
         ],
         "Licensed Surveyor": ["lbsLicenseNo", "competencyClass", "lbsExpiryDate"],
+        "Licensed Surveyor - NOCAS": ["nocasSurveyorLicenseNo", "nocasSurveyorLicenseValidity"],
         "MEP Consultant": ["electricalLicenseNo", "electricalExpiryDate"],
         "Plumber": ["plumberLicenseNo", "plumberExpiryDate"],
         "Fire Consultant": ["fireLicenseNo", "fireValidityDate"],
@@ -1935,6 +1963,11 @@ I hereby declare that I have read, understood, and agree to comply with all the 
             baseData.competency_class = formData.competencyClass;
             baseData.lbs_expiry_date = formData.lbsExpiryDate;
             baseData.lbs_certificate_url = certificateUrl;
+            break;
+          case "Licensed Surveyor - NOCAS":
+            baseData.nocas_surveyor_license_no = formData.nocasSurveyorLicenseNo.trim();
+            baseData.nocas_surveyor_license_validity = formData.nocasSurveyorLicenseValidity;
+            baseData.nocas_surveyor_certificate_url = certificateUrl;
             break;
           case "MEP Consultant":
             baseData.electrical_license_no = formData.electricalLicenseNo;
@@ -2361,6 +2394,7 @@ I hereby declare that I have read, understood, and agree to comply with all the 
                       { value: "Structural Engineer", label: "Structural Engineer" },
                       { value: "Site Supervisor", label: "Site Supervisor" },
                       { value: "Licensed Surveyor", label: "Licensed Surveyor" },
+                      { value: "Licensed Surveyor - NOCAS", label: "Licensed Surveyor - NOCAS" },
                       { value: "MEP Consultant", label: "MEP Consultant" },
                       { value: "Plumber", label: "Plumber" },
                       { value: "Fire Consultant", label: "Fire Consultant" },
@@ -2958,6 +2992,49 @@ I hereby declare that I have read, understood, and agree to comply with all the 
                     )}
               </div>
             </div>
+              )}
+
+              {/* Licensed Surveyor - NOCAS */}
+              {formData.consultantType === "Licensed Surveyor - NOCAS" && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-gray-800">License No. <span className="text-red-600 font-bold">*</span></label>
+                    <input
+                      value={formData.nocasSurveyorLicenseNo}
+                      onChange={(e) => handleInputChange("nocasSurveyorLicenseNo", e.target.value)}
+                      onBlur={() => lookupRegistrationUniqueness("nocasSurveyorLicenseNo")}
+                      className="h-11 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-colors hover:border-gray-300 focus:border-brand-blue focus:bg-white focus:ring-2 focus:ring-brand-blue/20"
+                      placeholder="Enter license number"
+                    />
+                    {errors.nocasSurveyorLicenseNo && (
+                      <p className="text-xs text-red-600 mt-1">{errors.nocasSurveyorLicenseNo}</p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-gray-800">Registration Date <span className="text-red-600 font-bold">*</span></label>
+                    <input
+                      type="date"
+                      value={formData.registrationDate}
+                      onChange={(e) => handleInputChange("registrationDate", e.target.value)}
+                      className="h-11 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-colors hover:border-gray-300 focus:border-brand-blue focus:bg-white focus:ring-2 focus:ring-brand-blue/20"
+                    />
+                    {errors.registrationDate && (
+                      <p className="text-xs text-red-600 mt-1">{errors.registrationDate}</p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-gray-800">License Validity <span className="text-red-600 font-bold">*</span></label>
+                    <input
+                      type="date"
+                      value={formData.nocasSurveyorLicenseValidity}
+                      onChange={(e) => handleInputChange("nocasSurveyorLicenseValidity", e.target.value)}
+                      className="h-11 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition-colors hover:border-gray-300 focus:border-brand-blue focus:bg-white focus:ring-2 focus:ring-brand-blue/20"
+                    />
+                    {errors.nocasSurveyorLicenseValidity && (
+                      <p className="text-xs text-red-600 mt-1">{errors.nocasSurveyorLicenseValidity}</p>
+                    )}
+                  </div>
+                </div>
               )}
 
               {/* MEP Consultant */}

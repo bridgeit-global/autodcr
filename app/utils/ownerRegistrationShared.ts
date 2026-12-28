@@ -270,6 +270,7 @@ export function buildPartialOwnerMetadata(
   const base: Record<string, unknown> = {
     entity_type: data.entityType,
     entity_name: data.entityName || null,
+    salutation: data.salutation,
     first_name: data.firstName,
     middle_name: data.middleName || null,
     last_name: data.lastName,

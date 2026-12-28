@@ -14,6 +14,17 @@ import ApplicationDocumentPreviewPane, {
   type ApplicationDocumentPreviewPaneHandle,
 } from "@/app/components/ApplicationDocumentPreviewPane";
 import DocumentPreviewModal from "@/app/components/DocumentPreviewModal";
+import NocasCoordinateInput from "@/app/components/NocasCoordinateInput";
+import {
+  formatElevation,
+  highestNocasElevation,
+  highestNocasElevationFromRows,
+  isNocasHighestElevationToken,
+  NOCAS_HIGHEST_ELEVATION_TOKEN,
+  nocasCoordinateKind,
+  nocasElevationRow,
+  sanitizeElevationInput,
+} from "@/app/utils/nocasCoordinates";
 import DscExpiryModal from "@/app/components/DscExpiryModal";
 import DscPanVerifyModal from "@/app/components/DscPanVerifyModal";
 import SignOnBehalfOwnerModal from "@/app/components/SignOnBehalfOwnerModal";
@@ -128,8 +139,12 @@ import {
   type DscStampRole,
 } from "@/app/lib/bridge/dscStampPlacement";
 import {
+  catalogApplicantTypeForDocument,
   catalogConsultantSignsAppointment,
   catalogDocumentLetterheadSource,
+  findNocasSurveyorApplicant,
+  isNocasSurveyorToken,
+  nocasSurveyorUserId,
   catalogDocumentOptionLabel,
   catalogPlaceholderFieldMap,
   buildCatalogLetterFieldRows,
@@ -141,6 +156,8 @@ import {
   inferVisibleRepeatableRowCount,
   parseCatalogParticularsTableLayout,
   parseCatalogTokenGridLayouts,
+  repeatableGridMinRows,
+  visibleRepeatableGridRowCount,
   parseTokenGridRowCountsDraft,
   serializeTokenGridRowCountsDraft,
   serializeTokenGridRepeatableMeta,
@@ -1721,7 +1738,7 @@ type PreviewHtmlCacheEntry = {
 };
 
 /** Bump when appointment/acceptance page layout CSS changes (invalidates in-session HTML cache). */
-const PREVIEW_HTML_LAYOUT_REV = "stamp-paper-back-only-v65";
+const PREVIEW_HTML_LAYOUT_REV = "nocas-site-elevation-surveyor-v75";
 
 function previewHtmlCacheKey(
   catalogDocumentId: string | null | undefined,
@@ -2451,47 +2468,72 @@ export default function ApplicationDetailsPage() {
     [particularsTableLayout]
   );
   const detailsFieldSections = useMemo(() => {
-    const gridOpts = {
-      rowCounts: tokenGridRowCounts,
-      overrides: letterFieldOverrides,
-    };
-    const hasMirror =
-      useMirrorTableLetterFields && particularsTableLayout != null;
-    const hasGrids = tokenGridLayouts.length > 0;
-    if (hasMirror && hasGrids && particularsTableLayout) {
-      // Token grids (e.g. Form 1 Table B) first, then Sr-mirror rows (Table A),
-      // then leftover Date/Project/Signatory by section_label.
-      const gridSections = groupCatalogTokenGridFieldRows(
-        detailsFieldRows,
-        tokenGridLayouts,
-        gridOpts
-      ).filter((section) => section.grid);
-      const usedByGrid = new Set(
-        gridSections.flatMap((section) => section.rows.map((row) => row.id))
-      );
-      const remaining = detailsFieldRows.filter((row) => !usedByGrid.has(row.id));
-      const mirrorSections = groupCatalogMirrorTableFieldRows(
-        remaining,
-        particularsTableLayout
-      );
-      const srSections = mirrorSections.filter((section) => section.srNo != null);
-      const otherSections = mirrorSections.filter((section) => section.srNo == null);
-      return [...otherSections, ...srSections, ...gridSections];
-    }
-    if (hasMirror && particularsTableLayout) {
-      return groupCatalogMirrorTableFieldRows(
-        detailsFieldRows,
-        particularsTableLayout
-      );
-    }
-    if (hasGrids) {
-      return groupCatalogTokenGridFieldRows(
-        detailsFieldRows,
-        tokenGridLayouts,
-        gridOpts
-      );
-    }
-    return groupCatalogLetterFieldRows(detailsFieldRows);
+    const sections = (() => {
+      const gridOpts = {
+        rowCounts: tokenGridRowCounts,
+        overrides: letterFieldOverrides,
+      };
+      const hasMirror =
+        useMirrorTableLetterFields && particularsTableLayout != null;
+      const hasGrids = tokenGridLayouts.length > 0;
+      if (hasMirror && hasGrids && particularsTableLayout) {
+        // Token grids (e.g. Form 1 Table B) first, then Sr-mirror rows (Table A),
+        // then leftover Date/Project/Signatory by section_label.
+        const gridSections = groupCatalogTokenGridFieldRows(
+          detailsFieldRows,
+          tokenGridLayouts,
+          gridOpts
+        ).filter((section) => section.grid);
+        const usedByGrid = new Set(
+          gridSections.flatMap((section) => section.rows.map((row) => row.id))
+        );
+        const remaining = detailsFieldRows.filter((row) => !usedByGrid.has(row.id));
+        const mirrorSections = groupCatalogMirrorTableFieldRows(
+          remaining,
+          particularsTableLayout
+        );
+        const srSections = mirrorSections.filter((section) => section.srNo != null);
+        const otherSections = mirrorSections.filter((section) => section.srNo == null);
+        return [...otherSections, ...srSections, ...gridSections];
+      }
+      if (hasMirror && particularsTableLayout) {
+        return groupCatalogMirrorTableFieldRows(
+          detailsFieldRows,
+          particularsTableLayout
+        );
+      }
+      if (hasGrids) {
+        return groupCatalogTokenGridFieldRows(
+          detailsFieldRows,
+          tokenGridLayouts,
+          gridOpts
+        );
+      }
+      return groupCatalogLetterFieldRows(detailsFieldRows);
+    })();
+    const elevationGrid = sections.find(
+      (section) =>
+        section.grid && section.rows.some((row) => nocasElevationRow(row.token) != null)
+    );
+    if (!elevationGrid) return sections;
+    const highest = highestNocasElevationFromRows(elevationGrid.rows);
+    return sections.map((section) =>
+      !section.grid && section.rows.some((row) => isNocasHighestElevationToken(row.token))
+        ? {
+            ...section,
+            rows: section.rows.map((row) =>
+              isNocasHighestElevationToken(row.token)
+                ? {
+                    ...row,
+                    label: row.label === row.token ? "Highest Site Elevation" : row.label,
+                    value: highest,
+                    readOnly: true,
+                  }
+                : row
+            ),
+          }
+        : section
+    );
   }, [
     detailsFieldRows,
     useMirrorTableLetterFields,
@@ -3465,7 +3507,10 @@ export default function ApplicationDetailsPage() {
         ...(resolvedPlaceholders
           ? {
               resolvedPlaceholders,
-              resolvedApplicantType: catalogApplicationType?.applicant_type ?? null,
+              resolvedApplicantType: catalogApplicantTypeForDocument(
+                knownCatalogDocument,
+                catalogApplicationType?.applicant_type ?? null
+              ),
             }
           : {}),
       };
@@ -3496,7 +3541,10 @@ export default function ApplicationDetailsPage() {
       if (shouldPrefetchSibling && siblingCatalogDoc) {
         const siblingDocId = siblingCatalogDoc.id;
         const siblingCatalogTypeId = catalogApplicationType?.id;
-        const siblingApplicantType = catalogApplicationType?.applicant_type ?? null;
+        const siblingApplicantType = catalogApplicantTypeForDocument(
+          siblingCatalogDoc,
+          catalogApplicationType?.applicant_type ?? null
+        );
         const includeConsultantProfiles =
           catalogApplicationType?.category === "appointment_letter";
         void (async () => {
@@ -3844,11 +3892,22 @@ export default function ApplicationDetailsPage() {
       const counts: Record<string, number> = { ...tokenGridRowCountsRef.current };
       for (const layout of layouts) {
         if (!layout.repeatable) continue;
-        if (counts[layout.id] == null) counts[layout.id] = 1;
+        if (counts[layout.id] == null) {
+          counts[layout.id] = repeatableGridMinRows(layout);
+        } else {
+          counts[layout.id] = visibleRepeatableGridRowCount(layout, counts);
+        }
       }
       if (Object.keys(counts).length > 0) {
         base[TOKEN_GRID_ROW_COUNTS_DRAFT_KEY] =
           serializeTokenGridRowCountsDraft(counts);
+      }
+      const elevationLayout = layouts.find((layout) =>
+        layout.rowPatterns?.some((pattern) => pattern?.includes("NOCAS_ELEV_"))
+      );
+      if (elevationLayout) {
+        const rowCount = counts[elevationLayout.id] ?? elevationLayout.rowTokens.length;
+        base[NOCAS_HIGHEST_ELEVATION_TOKEN] = highestNocasElevation(base, rowCount);
       }
       const metaJson = serializeTokenGridRepeatableMeta(layouts);
       if (metaJson !== "[]") {
@@ -4005,6 +4064,16 @@ export default function ApplicationDetailsPage() {
               }
             }
           }
+          let nocasSurveyorMeta: Record<string, unknown> | null = null;
+          if (docPlaceholders.some((ph) => isNocasSurveyorToken(ph.token))) {
+            const surveyor = findNocasSurveyorApplicant(letterFieldApplicantDetails?.applicants);
+            const surveyorId = nocasSurveyorUserId(surveyor);
+            if (surveyorId) {
+              nocasSurveyorMeta = unwrapUserMetaRecord(
+                await fetchRawUserMetadataFromApi(null, [surveyorId])
+              );
+            }
+          }
           if (cancelled) return;
           const mapped = catalogPlaceholderFieldMap(
             docPlaceholders,
@@ -4032,8 +4101,12 @@ export default function ApplicationDetailsPage() {
                 pickConsultantMobileFromMeta(readLocalStoredUserMetadata()) ||
                 null,
               application_created_at: applicationCreatedAt,
+              nocas_surveyor_meta: nocasSurveyorMeta,
             },
-            catalogType.applicant_type
+            catalogApplicantTypeForDocument(
+              variantDoc,
+              catalogType.applicant_type
+            )
           );
           if (
             metadataSalutation &&
@@ -4094,7 +4167,7 @@ export default function ApplicationDetailsPage() {
             if (!layout.repeatable) continue;
             const inferred = inferVisibleRepeatableRowCount(layout, valueMap);
             nextCounts[layout.id] = Math.max(
-              1,
+              repeatableGridMinRows(layout),
               savedCounts[layout.id] ?? 0,
               liveCounts[layout.id] ?? 0,
               inferred
@@ -4108,6 +4181,13 @@ export default function ApplicationDetailsPage() {
             const sessionMerged = { ...nextCounts };
             for (const [gridId, n] of Object.entries(prevSession)) {
               sessionMerged[gridId] = Math.max(sessionMerged[gridId] ?? 0, n);
+            }
+            for (const layout of grids) {
+              if (!layout.repeatable) continue;
+              sessionMerged[layout.id] = Math.max(
+                repeatableGridMinRows(layout),
+                sessionMerged[layout.id] ?? 0
+              );
             }
             tokenGridRowCountsByDocRef.current[selectedCatalogDocumentId] =
               sessionMerged;
@@ -4412,8 +4492,10 @@ export default function ApplicationDetailsPage() {
   };
 
   const handleAddRepeatableGridRow = (gridId: string) => {
+    const layout = tokenGridLayouts.find((item) => item.id === gridId);
+    const minRows = repeatableGridMinRows(layout);
     const current = Math.max(
-      1,
+      minRows,
       tokenGridRowCounts[gridId] ?? 0,
       tokenGridRowCountsRef.current[gridId] ?? 0
     );
@@ -4427,8 +4509,9 @@ export default function ApplicationDetailsPage() {
   const handleDeleteRepeatableGridRow = (gridId: string, rowIndex0: number) => {
     const layout = tokenGridLayouts.find((item) => item.id === gridId);
     if (!layout?.repeatable) return;
-    const visibleCount = tokenGridRowCountsRef.current[gridId] ?? 1;
-    if (visibleCount <= 1) return;
+    const minRows = repeatableGridMinRows(layout);
+    const visibleCount = tokenGridRowCountsRef.current[gridId] ?? minRows;
+    if (visibleCount <= minRows) return;
     const deletedIndex1 = rowIndex0 + 1;
     const shiftPatch = shiftRepeatableGridOverridesAfterDelete(
       layout,
@@ -5979,7 +6062,7 @@ export default function ApplicationDetailsPage() {
     const hidden = new Set<string>();
     for (const layout of tokenGridLayouts) {
       if (!layout.repeatable) continue;
-      const visible = tokenGridRowCounts[layout.id] ?? 1;
+      const visible = visibleRepeatableGridRowCount(layout, tokenGridRowCounts);
       for (let r = visible; r < layout.rowTokens.length; r += 1) {
         for (const token of layout.rowTokens[r] ?? []) {
           if (!token) continue;
@@ -6482,6 +6565,9 @@ export default function ApplicationDetailsPage() {
                 const sectionKey = `${section.title}-${sectionIndex}`;
                 const open = openFieldSections[sectionKey] ?? sectionIndex === 0;
                 const sectionGrid = section.grid;
+                const isNocasCoordinateGrid = Boolean(
+                  sectionGrid && section.rows.some((row) => nocasCoordinateKind(row.token))
+                );
                 // Mirror Particulars|To be filled only for Sr-grouped rows from the
                 // document table — Date/Project/Signatory stay Field|Value.
                 const useSectionMirror =
@@ -6557,7 +6643,27 @@ export default function ApplicationDetailsPage() {
               <div className="border-t border-slate-200 bg-white">
                 {sectionGrid ? (
                 <div className="min-w-0 overflow-x-auto">
-                  <table className="w-full min-w-[28rem] table-fixed border-collapse text-left">
+                  <table
+                    className={`w-full table-fixed border-collapse text-left ${
+                      isNocasCoordinateGrid ? "min-w-[32rem]" : "min-w-[28rem]"
+                    }`}
+                  >
+                    {isNocasCoordinateGrid ? (
+                      <colgroup>
+                        {sectionGrid.headers.map((_, colIndex) => {
+                          const token = sectionGrid.cells[0]?.[colIndex]?.token ?? "";
+                          const width = nocasCoordinateKind(token)
+                            ? "w-[33%]"
+                            : nocasElevationRow(token) != null
+                              ? "w-[13%]"
+                              : undefined;
+                          return <col key={`${sectionKey}-col-${colIndex}`} className={width} />;
+                        })}
+                        {sectionGrid.repeatable && sectionGrid.gridId ? (
+                          <col className="w-[6%]" />
+                        ) : null}
+                      </colgroup>
+                    ) : null}
                     <thead className="sticky top-0 z-[1]">
                       <tr className="bg-slate-100">
                         {sectionGrid.headers.map((header, headerIndex) => (
@@ -6607,7 +6713,9 @@ export default function ApplicationDetailsPage() {
                                 row?.id ??
                                 `${sectionKey}-c-${rowIndex}-${colIndex}`
                               }
-                              className={`border-b border-slate-200 p-1.5 align-top ${
+                              className={`border-b border-slate-200 align-top ${
+                                isNocasCoordinateGrid ? "p-1" : "p-1.5"
+                              } ${
                                 colIndex < cellRow.length - 1 || sectionGrid.repeatable
                                   ? "border-r"
                                   : ""
@@ -6615,7 +6723,53 @@ export default function ApplicationDetailsPage() {
                             >
                               {stackedFields.length ? (
                                 <div className="flex min-w-0 flex-col gap-1">
-                                  {stackedFields.map((field) => (
+                                  {stackedFields.map((field) => {
+                                    const coordinateKind = nocasCoordinateKind(field.token);
+                                    if (coordinateKind) {
+                                      return (
+                                        <NocasCoordinateInput
+                                          key={field.id}
+                                          token={field.token}
+                                          label={`${coordinateKind === "lat" ? "Latitude" : "Longitude"} ${rowIndex + 1}`}
+                                          kind={coordinateKind}
+                                          value={field.value}
+                                          readOnly={field.readOnly}
+                                          onChange={(next) => handleLetterFieldChange(field, next)}
+                                        />
+                                      );
+                                    }
+                                    if (nocasElevationRow(field.token) != null) {
+                                      return (
+                                        <input
+                                          key={field.id}
+                                          type="text"
+                                          inputMode="decimal"
+                                          data-letter-field-token={field.token}
+                                          value={field.value}
+                                          readOnly={field.readOnly}
+                                          onChange={(e) => {
+                                            if (!field.readOnly) {
+                                              handleLetterFieldChange(
+                                                field,
+                                                sanitizeElevationInput(e.target.value)
+                                              );
+                                            }
+                                          }}
+                                          onBlur={(e) => {
+                                            if (field.readOnly) return;
+                                            const raw = e.currentTarget.value;
+                                            const formatted = formatElevation(raw);
+                                            const next = /\d/.test(formatted) ? formatted : "";
+                                            if (next !== raw) handleLetterFieldChange(field, next);
+                                          }}
+                                          placeholder={field.readOnly ? undefined : "0.00"}
+                                          aria-label={`Site Elevation ${rowIndex + 1}`}
+                                          aria-readonly={field.readOnly || undefined}
+                                          className={`${inputClass(field.readOnly)} min-w-0 !px-1 text-right`}
+                                        />
+                                      );
+                                    }
+                                    return (
                                     <textarea
                                       key={field.id}
                                       data-letter-field-token={field.token}
@@ -6630,7 +6784,11 @@ export default function ApplicationDetailsPage() {
                                         }
                                       }}
                                       placeholder={
-                                        field.readOnly ? undefined : `Enter ${field.label}`
+                                        field.readOnly
+                                          ? undefined
+                                          : isNocasCoordinateGrid
+                                            ? "Corner"
+                                            : `Enter ${field.label}`
                                       }
                                       aria-label={field.label}
                                       aria-readonly={field.readOnly || undefined}
@@ -6641,7 +6799,8 @@ export default function ApplicationDetailsPage() {
                                       }
                                       className={inputClass(field.readOnly)}
                                     />
-                                  ))}
+                                    );
+                                  })}
                                 </div>
                               ) : staticText ? (
                                 <span className="block px-2 py-1.5 text-center text-sm font-medium text-slate-700">
@@ -6657,7 +6816,10 @@ export default function ApplicationDetailsPage() {
                             <td className="border-b border-slate-200 p-1 align-middle text-center">
                               <button
                                 type="button"
-                                disabled={sectionGrid.cells.length <= 1}
+                                disabled={
+                                  sectionGrid.cells.length <=
+                                  repeatableGridMinRows(sectionGrid)
+                                }
                                 onClick={() =>
                                   handleDeleteRepeatableGridRow(
                                     sectionGrid.gridId!,
@@ -6666,8 +6828,13 @@ export default function ApplicationDetailsPage() {
                                 }
                                 aria-label={`Remove row ${rowIndex + 1}`}
                                 title={
-                                  sectionGrid.cells.length <= 1
-                                    ? "At least one row is required"
+                                  sectionGrid.cells.length <=
+                                  repeatableGridMinRows(sectionGrid)
+                                    ? `At least ${repeatableGridMinRows(sectionGrid)} row${
+                                        repeatableGridMinRows(sectionGrid) === 1
+                                          ? ""
+                                          : "s"
+                                      } required`
                                     : "Remove row"
                                 }
                                 className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-500"
@@ -6943,13 +7110,21 @@ export default function ApplicationDetailsPage() {
                               onChange={(e) => {
                                 if (!row.readOnly) handleLetterFieldChange(row, e.target.value);
                               }}
-                              placeholder={row.readOnly ? undefined : `Enter ${row.label}`}
+                              placeholder={
+                                isNocasHighestElevationToken(row.token)
+                                  ? "Highest elevation from the rows above"
+                                  : row.readOnly
+                                    ? undefined
+                                    : `Enter ${row.label}`
+                              }
                               aria-label={row.label}
                               aria-readonly={row.readOnly || undefined}
                               title={
-                                row.readOnly
-                                  ? "This value comes from the project and can’t be edited"
-                                  : undefined
+                                isNocasHighestElevationToken(row.token)
+                                  ? "Calculated from the highest Site Elevation (AMSL) row"
+                                  : row.readOnly
+                                    ? "This value comes from the project and can’t be edited"
+                                    : undefined
                               }
                               className={inputClass(row.readOnly)}
                             />

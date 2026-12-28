@@ -1,4 +1,8 @@
 import type { TemplateType } from "@/app/templates/templateGenerators";
+import { isNocasSurveyorType, NOCAS_SURVEYOR_TYPE } from "@/app/utils/nocasSurveyorType";
+
+/** Roster role used to look up an appointed consultant. */
+export type ConsultantLookupType = TemplateType | typeof NOCAS_SURVEYOR_TYPE;
 
 /** Token suffix segment used in `project_*_${suffix}` placeholders (matches HTML templates). */
 export function templateTypeToPdfTokenSuffix(type?: TemplateType): string {
@@ -132,17 +136,26 @@ export function getConsultantAppointmentFieldKeys(suffix: string): ConsultantApp
   };
 }
 
+/** The NOCAS surveyor only matches its own role, never the lead Licensed Surveyor. */
+export function applicantTypeMatchesConsultant(
+  applicantType: unknown,
+  lookupType: ConsultantLookupType
+): boolean {
+  if (lookupType === NOCAS_SURVEYOR_TYPE) return isNocasSurveyorType(applicantType);
+  if (isNocasSurveyorType(applicantType)) return false;
+  const t = String(applicantType ?? "").toLowerCase();
+  return templateConsultantApplicantKeywords(lookupType).some((keyword) => t.includes(keyword));
+}
+
 export function findConsultantApplicantInList(
   rawApplicants: unknown,
-  templateType: TemplateType
+  templateType: ConsultantLookupType
 ): Record<string, unknown> | undefined {
   if (!Array.isArray(rawApplicants)) return undefined;
-  const keywords = templateConsultantApplicantKeywords(templateType);
   return rawApplicants.find((a) => {
     if (!a || typeof a !== "object") return false;
     const rec = a as Record<string, unknown>;
-    const t = String(rec.applicantType ?? rec.applicant_type ?? "").toLowerCase();
-    return keywords.some((keyword) => t.includes(keyword));
+    return applicantTypeMatchesConsultant(rec.applicantType ?? rec.applicant_type, templateType);
   }) as Record<string, unknown> | undefined;
 }
 

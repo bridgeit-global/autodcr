@@ -11,6 +11,8 @@ import {
   isLegacySubAppointmentHtml,
   mergeBuildingProposalOfficerZoneParagraphs,
 } from "@/app/utils/cleanAppointmentLetterTypes";
+import { applyNocasElevationFields } from "@/app/utils/nocasCoordinates";
+import { isNocasSurveyorType } from "@/app/utils/nocasSurveyorType";
 import {
   finalizeHtmlAddressLines,
   prepareTemplateHtmlForAddressLines,
@@ -29,12 +31,17 @@ import {
   applyRepeatableTokenGridRowCountsFromPreviewFields,
   catalogDocumentShowsLetterhead,
   catalogDocumentShowsQrcode,
+  findNocasSurveyorApplicant,
   isTokenGridInternalDraftKey,
+  NOCAS_SURVEYOR_TOKENS,
+  nocasSurveyorFieldsFromApplicant,
   normalizePlotTypeLabelsInTemplateHtml,
   plotBelongsToFromPreviewFields,
   PLOT_BELONGS_TO_FIELD_KEY,
   resolveCatalogDocumentForPreview,
+  nocasSurveyorUserId,
 } from "@/app/utils/applicationCatalog";
+import { fetchApplicantDetailsWithFallback } from "@/app/utils/resolveApplicantDetailsForProject";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -108,6 +115,7 @@ function pickArchitectFromApplicantsJson(raw: unknown): Record<string, unknown> 
     : [];
   const match = list.find((row) => {
     const t = String(row.applicantType ?? row.applicant_type ?? "").toLowerCase();
+    if (isNocasSurveyorType(t)) return false;
     return t.includes("architect") || t.includes("licensed surveyor");
   });
   return match || null;
@@ -169,6 +177,57 @@ async function fillArchitectContactFieldsFromProject(
     return next;
   } catch (err) {
     console.warn("[application-preview-html] architect contact fill failed:", err);
+    return fields;
+  }
+}
+
+/** Fill NOCAS surveyor fields from the project's Licensed Surveyor - NOCAS roster row + profile. */
+async function fillNocasSurveyorFields(
+  fields: Record<string, string | undefined>,
+  projectId: string | undefined,
+  html: string
+): Promise<Record<string, string | undefined>> {
+  if (
+    !projectId?.trim() ||
+    !supabaseUrl ||
+    !supabaseServiceRoleKey ||
+    !NOCAS_SURVEYOR_TOKENS.some((token) => html.includes(token))
+  ) {
+    return fields;
+  }
+  try {
+    const admin = createClient(supabaseUrl, supabaseServiceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const roster = await fetchApplicantDetailsWithFallback(admin, projectId);
+    let surveyor = findNocasSurveyorApplicant(roster?.applicants);
+    if (!surveyor && !roster?.applicants?.length) {
+      const { data: project } = await admin
+        .from("projects")
+        .select("applicant_details")
+        .eq("id", projectId.trim())
+        .maybeSingle();
+      surveyor = findNocasSurveyorApplicant(
+        (project?.applicant_details as { applicants?: unknown } | null)?.applicants
+      );
+    }
+    if (!surveyor) return fields;
+    const userId = nocasSurveyorUserId(surveyor);
+    let meta: Record<string, unknown> | null = null;
+    if (userId) {
+      const { data: userData } = await admin.auth.admin.getUserById(userId);
+      if (userData?.user) {
+        meta = (userData.user.user_metadata || {}) as Record<string, unknown>;
+      }
+    }
+    const resolved = nocasSurveyorFieldsFromApplicant(surveyor, meta);
+    const next = { ...fields };
+    for (const token of NOCAS_SURVEYOR_TOKENS) {
+      if (resolved[token]) next[token] = resolved[token];
+    }
+    return next;
+  } catch (err) {
+    console.warn("[application-preview-html] NOCAS surveyor fill failed:", err);
     return fields;
   }
 }
@@ -1132,6 +1191,11 @@ export async function POST(request: NextRequest) {
       fieldsForTemplate,
       body.projectId
     );
+    fieldsForTemplate = await fillNocasSurveyorFields(
+      fieldsForTemplate,
+      body.projectId,
+      mergedHtml
+    );
     fieldsForTemplate = await fillSalutationFromApplicantMetadata(
       fieldsForTemplate,
       body.projectId,
@@ -1161,6 +1225,7 @@ export async function POST(request: NextRequest) {
       fieldsForReplace,
       await fillPersonalIdentificationFields(fieldsForReplace, body.projectId, mergedHtml)
     );
+    Object.assign(fieldsForReplace, applyNocasElevationFields(fieldsForReplace, mergedHtml));
 
     let finalHtml = finalizeHtmlAddressLines(
       removeEmptyAddressParagraphs(

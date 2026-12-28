@@ -46,6 +46,7 @@ type FormState = Record<string, string>;
 
 const emptyForm = (consultantType: string): FormState => ({
   consultantType,
+  salutation: "",
   firstName: "",
   middleName: "",
   lastName: "",
@@ -76,6 +77,8 @@ const emptyForm = (consultantType: string): FormState => ({
   lbsLicenseNo: "",
   competencyClass: "",
   lbsExpiryDate: "",
+  nocasSurveyorLicenseNo: "",
+  nocasSurveyorLicenseValidity: "",
   electricalLicenseNo: "",
   electricalExpiryDate: "",
   pwdAccreditation: "",
@@ -396,6 +399,9 @@ export default function ConsultantPartialRegistrationModal({
     const require = (field: string, label: string) => {
       if (!String(formData[field] || "").trim()) next[field] = `${label} is required`;
     };
+    if (!isValidSalutation(formData.salutation)) {
+      next.salutation = "Select Salutation (Mr. or Mrs.)";
+    }
     require("firstName", "First name");
     require("lastName", "Last name");
     require("email", "Email");
@@ -762,6 +768,22 @@ export default function ConsultantPartialRegistrationModal({
                   className="w-full"
                   disabled
                 />
+              </div>
+
+              <div>
+                <label className="block font-medium text-black mb-1">
+                  Salutation <span className="text-red-600 font-bold">*</span>
+                </label>
+                <CustomSelect
+                  value={formData.salutation || ""}
+                  onChange={(val) => setField("salutation", val)}
+                  options={SALUTATION_OPTIONS}
+                  placeholder="Select Salutation"
+                  className="w-full"
+                />
+                {errors.salutation && (
+                  <p className="text-xs text-red-600 mt-1">{errors.salutation}</p>
+                )}
               </div>
 
               <div>
@@ -1449,6 +1471,31 @@ export default function ConsultantPartialRegistrationModal({
                   label="Expiry Date"
                   value={formData.envExpiryDate}
                   onChange={(v) => setField("envExpiryDate", v)}
+                  inputClass={inputClass}
+                />
+              </div>
+            )}
+
+            {type === "Licensed Surveyor - NOCAS" && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <RegField
+                  label="License No."
+                  value={formData.nocasSurveyorLicenseNo}
+                  error={errors.nocasSurveyorLicenseNo}
+                  onChange={(v) => setField("nocasSurveyorLicenseNo", v)}
+                  onBlur={handleRegBlur}
+                  inputClass={inputClass}
+                />
+                <DateField
+                  label="Registration Date"
+                  value={formData.registrationDate}
+                  onChange={(v) => setField("registrationDate", v)}
+                  inputClass={inputClass}
+                />
+                <DateField
+                  label="License Validity"
+                  value={formData.nocasSurveyorLicenseValidity}
+                  onChange={(v) => setField("nocasSurveyorLicenseValidity", v)}
                   inputClass={inputClass}
                 />
               </div>

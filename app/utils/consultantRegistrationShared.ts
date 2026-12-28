@@ -49,6 +49,7 @@ export const CONSULTANT_TYPE_OPTIONS = [
   "Structural Engineer",
   "Site Supervisor",
   "Licensed Surveyor",
+  "Licensed Surveyor - NOCAS",
   "MEP Consultant",
   "Plumber",
   "Fire Consultant",
@@ -81,6 +82,11 @@ export const REGISTRATION_NUMBER_META_BY_TYPE: Record<
     formField: "lbsLicenseNo",
     metaKey: "lbs_license_no",
     label: "LBS License Number",
+  },
+  "Licensed Surveyor - NOCAS": {
+    formField: "nocasSurveyorLicenseNo",
+    metaKey: "nocas_surveyor_license_no",
+    label: "License No.",
   },
   "MEP Consultant": {
     formField: "electricalLicenseNo",
@@ -130,6 +136,7 @@ export const EXTRA_REG_REQUIRED_BY_TYPE: Record<string, string[]> = {
   "Structural Engineer": ["structuralValidity"],
   "Site Supervisor": ["siteSupervisorGrade", "siteSupervisorValidity"],
   "Licensed Surveyor": ["competencyClass", "lbsExpiryDate"],
+  "Licensed Surveyor - NOCAS": ["nocasSurveyorLicenseValidity"],
   "MEP Consultant": ["electricalExpiryDate"],
   Plumber: ["plumberExpiryDate"],
   "Fire Consultant": ["fireValidityDate"],
@@ -233,6 +240,8 @@ export type PartialConsultantPayload = {
   lbsLicenseNo?: string;
   competencyClass?: string;
   lbsExpiryDate?: string;
+  nocasSurveyorLicenseNo?: string;
+  nocasSurveyorLicenseValidity?: string;
   electricalLicenseNo?: string;
   electricalExpiryDate?: string;
   pwdAccreditation?: string;
@@ -264,6 +273,7 @@ export function buildPartialConsultantMetadata(
   );
   const base: Record<string, unknown> = {
     consultant_type: data.consultantType,
+    salutation: data.salutation,
     first_name: data.firstName,
     middle_name: data.middleName || null,
     last_name: data.lastName,
@@ -314,6 +324,10 @@ export function buildPartialConsultantMetadata(
       base.lbs_license_no = data.lbsLicenseNo;
       base.competency_class = data.competencyClass;
       base.lbs_expiry_date = data.lbsExpiryDate;
+      break;
+    case "Licensed Surveyor - NOCAS":
+      base.nocas_surveyor_license_no = data.nocasSurveyorLicenseNo;
+      base.nocas_surveyor_license_validity = data.nocasSurveyorLicenseValidity;
       break;
     case "MEP Consultant":
       base.electrical_license_no = data.electricalLicenseNo;
@@ -415,6 +429,8 @@ export function metadataToFormFields(
     lbsLicenseNo: String(meta.lbs_license_no || ""),
     competencyClass: String(meta.competency_class || ""),
     lbsExpiryDate: String(meta.lbs_expiry_date || ""),
+    nocasSurveyorLicenseNo: String(meta.nocas_surveyor_license_no || ""),
+    nocasSurveyorLicenseValidity: String(meta.nocas_surveyor_license_validity || ""),
     electricalLicenseNo: String(meta.electrical_license_no || ""),
     electricalExpiryDate: String(meta.electrical_expiry_date || ""),
     pwdAccreditation: String(meta.pwd_accreditation || ""),
@@ -472,6 +488,8 @@ export const PARTIAL_PROFILE_LOCKED_FIELDS = new Set([
   "lbsLicenseNo",
   "competencyClass",
   "lbsExpiryDate",
+  "nocasSurveyorLicenseNo",
+  "nocasSurveyorLicenseValidity",
   "electricalLicenseNo",
   "electricalExpiryDate",
   "pwdAccreditation",
@@ -503,6 +521,7 @@ const CONSULTANT_CERTIFICATE_URL_KEYS = [
   "structural_license_url",
   "site_supervisor_license_url",
   "lbs_certificate_url",
+  "nocas_surveyor_certificate_url",
   "mep_experience_url",
   "phe_accreditation_url",
   "fire_noc_url",

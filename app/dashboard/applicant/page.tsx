@@ -117,6 +117,7 @@ const APPLICANT_TYPE_OPTIONS = [
   "Structural Engineer",
   "Site Supervisor",
   "Licensed Surveyor",
+  "Licensed Surveyor - NOCAS",
   "MEP Consultant",
   "Plumber",
   "Fire Consultant",
@@ -980,6 +981,10 @@ export default function ApplicantDetailsPage() {
             registrationNo = userMetadata.lbs_license_no || "";
             licenseIssueDate = userMetadata.registration_date || "";
             break;
+          case "Licensed Surveyor - NOCAS":
+            registrationNo = userMetadata.nocas_surveyor_license_no || "";
+            licenseIssueDate = userMetadata.registration_date || "";
+            break;
           case "MEP Consultant":
             registrationNo = userMetadata.electrical_license_no || "";
             licenseIssueDate = userMetadata.registration_date || "";
@@ -1240,6 +1245,9 @@ export default function ApplicantDetailsPage() {
           break;
         case "Licensed Surveyor":
           registrationNumber = String(meta.lbs_license_no || "");
+          break;
+        case "Licensed Surveyor - NOCAS":
+          registrationNumber = String(meta.nocas_surveyor_license_no || "");
           break;
         case "MEP Consultant":
           registrationNumber = String(meta.electrical_license_no || "");

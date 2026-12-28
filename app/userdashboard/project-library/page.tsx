@@ -28,6 +28,7 @@ import {
   type DashboardApplication,
 } from "@/app/userdashboard/applicationsList";
 import {
+  catalogApplicantTypeForDocument,
   catalogDocumentOptionLabel,
   fetchApplicationCatalogTypes,
   fetchDocumentsForApplicationType,
