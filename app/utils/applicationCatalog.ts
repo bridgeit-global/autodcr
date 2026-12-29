@@ -264,6 +264,8 @@ function letterFieldDisplayValue(
   const cleaned = raw.trim();
   if (!cleaned) return "";
   if (ph.id === "plot_cs_cts_no") {
+    // Keep the full "C.T.S. No. … of Village – …" text used on AAI Site Elevation.
+    if (/ of (?:Village\/Division|Village|Division|TPS schema) – /.test(cleaned)) return cleaned;
     const kind = surveyKindLabelForPlot(plotBelongs);
     const stripped = cleaned.replace(
       new RegExp(`^${kind.replace(/\./g, "\\.")}\\s*`, "i"),
@@ -317,6 +319,27 @@ export function sectionTitleFromUiGroup(uiGroup: string | null | undefined): str
   }
 }
 
+/** Prefilled Letter field values that stay editable; a user edit overrides them. */
+const EDITABLE_LETTER_FIELD_DEFAULTS: Record<string, string> = {
+  "{{NOCAS_LICENSE_SCOPE}}":
+    "for those architects/surveyors/engineers who are given surveyors license by the Corporation under the provisions of the B.M.C. Act.",
+  "{{NOCAS_LICENSE_AUTHORITY}}": "M.C.G.M",
+};
+
+function editableLetterFieldDefault(token: string | null | undefined): string {
+  return EDITABLE_LETTER_FIELD_DEFAULTS[token ?? ""] ?? "";
+}
+
+/** Fill missing prefilled tokens on previews built without the catalog field map. */
+export function applyEditableLetterFieldDefaults(
+  fields: Record<string, string | undefined>,
+  html: string
+): void {
+  for (const [token, value] of Object.entries(EDITABLE_LETTER_FIELD_DEFAULTS)) {
+    if (fields[token] === undefined && html.includes(token)) fields[token] = value;
+  }
+}
+
 /**
  * Build Letter fields panel rows from type ∪ document placeholders.
  * Includes empty values (unlike Create Application Key Variables), except
@@ -341,7 +364,7 @@ export function buildCatalogLetterFieldRows(
       (legacyToken ? (mappedValues[legacyToken] ?? "").trim() : "");
     // A value already taken from the project, applicant, or a resolved token stays
     // locked. A blank field stays editable, including when a project column is empty.
-    const readOnly = Boolean(mapped);
+    const readOnly = Boolean(mapped) && !editableLetterFieldDefault(ph.token);
     const overrideRaw =
       overrides?.[ph.token] ??
       (legacyToken ? overrides?.[legacyToken] : undefined) ??
@@ -1292,6 +1315,248 @@ export function parseCatalogTokenGridLayouts(
     });
   });
   return layouts;
+}
+
+export type CatalogStrikeOption = {
+  id: string;
+  label: string;
+  fields: string[];
+  dependsOnGroup?: string;
+  dependsOnOption?: string;
+};
+
+export type CatalogStrikeGroup = {
+  id: string;
+  token: string | null;
+  source: "choice" | "roster";
+  options: CatalogStrikeOption[];
+};
+
+function htmlAttr(attrs: string, name: string): string {
+  const match = attrs.match(new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, "i"));
+  return match?.[1]?.trim() ?? "";
+}
+
+function mustacheToken(bareOrToken: string): string {
+  const bare = bareOrToken.replace(/^\{\{|\}\}$/g, "").trim();
+  return bare ? `{{${bare}}}` : "";
+}
+
+/**
+ * Strike-out groups from catalog HTML (`data-strike-group` / `data-strike-option`).
+ * Choice groups store the kept option on a token; roster groups resolve from applicants.
+ */
+export function parseCatalogStrikeLayouts(
+  html: string | null | undefined
+): CatalogStrikeGroup[] {
+  if (!html?.trim()) return [];
+  const groups = new Map<string, CatalogStrikeGroup>();
+  const tagRe = /<([a-zA-Z][\w:-]*)(\s[^>]*\bdata-strike-group\s*=\s*"[^"]+"[^>]*)>/g;
+  for (const match of html.matchAll(tagRe)) {
+    const attrs = match[2] ?? "";
+    const groupId = htmlAttr(attrs, "data-strike-group");
+    const optionId = htmlAttr(attrs, "data-strike-option");
+    if (!groupId || !optionId) continue;
+    const sourceRaw = htmlAttr(attrs, "data-strike-source").toLowerCase();
+    const source: CatalogStrikeGroup["source"] =
+      sourceRaw === "roster" ? "roster" : "choice";
+    const tokenBare = htmlAttr(attrs, "data-strike-token");
+    const depends = htmlAttr(attrs, "data-strike-depends");
+    const [dependsOnGroup, dependsOnOption] = depends.includes(":")
+      ? depends.split(":", 2)
+      : ["", ""];
+    const fields = htmlAttr(attrs, "data-strike-fields")
+      .split(",")
+      .map((part) => mustacheToken(part))
+      .filter(Boolean);
+    const label = htmlAttr(attrs, "data-strike-label") || optionId;
+    let group = groups.get(groupId);
+    if (!group) {
+      group = {
+        id: groupId,
+        token: tokenBare ? mustacheToken(tokenBare) : null,
+        source,
+        options: [],
+      };
+      groups.set(groupId, group);
+    }
+    if (group.options.some((option) => option.id === optionId)) continue;
+    group.options.push({
+      id: optionId,
+      label,
+      fields,
+      dependsOnGroup: dependsOnGroup || undefined,
+      dependsOnOption: dependsOnOption || undefined,
+    });
+  }
+  return [...groups.values()];
+}
+
+export function catalogStrikeChoiceTokenSet(
+  layouts: CatalogStrikeGroup[]
+): Set<string> {
+  const tokens = new Set<string>();
+  for (const group of layouts) {
+    if (group.source !== "choice" || !group.token) continue;
+    tokens.add(group.token);
+    tokens.add(group.token.replace(/^\{\{|\}\}$/g, ""));
+  }
+  return tokens;
+}
+
+function strikeFieldValue(
+  fields: Record<string, string | undefined> | null | undefined,
+  token: string | null
+): string {
+  if (!token || !fields) return "";
+  const bare = token.replace(/^\{\{|\}\}$/g, "");
+  return String(fields[token] ?? fields[bare] ?? "").trim();
+}
+
+/** Tokens that belong to strike options the user did not keep. */
+export function hiddenCatalogStrikeTokens(
+  layouts: CatalogStrikeGroup[],
+  fields: Record<string, string | undefined> | null | undefined
+): Set<string> {
+  const hidden = new Set<string>();
+  const selectedByGroup = new Map<string, string>();
+  for (const group of layouts) {
+    if (group.source !== "choice") continue;
+    selectedByGroup.set(group.id, strikeFieldValue(fields, group.token));
+  }
+  for (const group of layouts) {
+    if (group.source !== "choice") continue;
+    const selected = selectedByGroup.get(group.id) ?? "";
+    const depends = group.options[0];
+    const parentGroup = depends?.dependsOnGroup;
+    const parentOption = depends?.dependsOnOption;
+    const parentSelected = parentGroup
+      ? selectedByGroup.get(parentGroup) ?? ""
+      : "";
+    const groupInactive =
+      Boolean(parentGroup && parentOption) && parentSelected !== parentOption;
+    if (groupInactive && group.token) {
+      hidden.add(group.token);
+      hidden.add(group.token.replace(/^\{\{|\}\}$/g, ""));
+    }
+    for (const option of group.options) {
+      const keep = !groupInactive && selected !== "" && option.id === selected;
+      if (keep) continue;
+      if (!selected && !groupInactive) {
+        // No choice yet: hide fill-ins until the user picks an option.
+      }
+      for (const token of option.fields) {
+        hidden.add(token);
+        hidden.add(token.replace(/^\{\{|\}\}$/g, ""));
+      }
+    }
+  }
+  return hidden;
+}
+
+function addClassToOpeningTag(openTag: string, className: string): string {
+  if (new RegExp(`\\bclass\\s*=\\s*"[^"]*\\b${className}\\b`, "i").test(openTag)) {
+    return openTag;
+  }
+  if (/\bclass\s*=\s*"/i.test(openTag)) {
+    return openTag.replace(/\bclass\s*=\s*"/i, `class="${className} `);
+  }
+  return openTag.replace(/<([a-zA-Z][\w:-]*)/, `<$1 class="${className}"`);
+}
+
+/**
+ * Strike unused `data-strike-option` nodes. Choice comes from field tokens;
+ * roster groups keep Owner or Legally Authorized from the principal applicant.
+ */
+export function applyCatalogStrikeGroupsToHtml(
+  html: string,
+  fields: Record<string, string | undefined> | null | undefined,
+  rosterRole: "Owner" | "Developer" | null | undefined
+): string {
+  const layouts = parseCatalogStrikeLayouts(html);
+  if (!layouts.length) return html;
+  const selectedByGroup = new Map<string, string>();
+  for (const group of layouts) {
+    if (group.source === "roster") {
+      selectedByGroup.set(
+        group.id,
+        rosterRole === "Developer" ? "authorized" : "owner"
+      );
+      continue;
+    }
+    selectedByGroup.set(group.id, strikeFieldValue(fields, group.token));
+  }
+  return html.replace(
+    /<([a-zA-Z][\w:-]*)(\s[^>]*\bdata-strike-group\s*=\s*"[^"]+"[^>]*)>/g,
+    (openTag, _tag: string, attrs: string) => {
+      const groupId = htmlAttr(attrs, "data-strike-group");
+      const optionId = htmlAttr(attrs, "data-strike-option");
+      const selected = selectedByGroup.get(groupId) ?? "";
+      if (!selected || optionId === selected) return openTag;
+      const group = layouts.find((item) => item.id === groupId);
+      const option = group?.options.find((item) => item.id === optionId);
+      if (
+        option?.dependsOnGroup &&
+        option.dependsOnOption &&
+        (selectedByGroup.get(option.dependsOnGroup) ?? "") !== option.dependsOnOption
+      ) {
+        return addClassToOpeningTag(openTag, "struck");
+      }
+      return addClassToOpeningTag(openTag, "struck");
+    }
+  );
+}
+
+const UNUSED_STRIKE_FIELD_BLANK = "__";
+
+function stripLetterTokenAttrs(attrs: string): string {
+  return attrs
+    .replace(/\s*data-letter-token\s*=\s*"[^"]*"/gi, "")
+    .replace(/\s*class\s*=\s*"([^"]*)"/gi, (_full, cls: string) => {
+      const next = cls
+        .replace(/\bletter-token-hit\b/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      return next ? ` class="${next}"` : "";
+    });
+}
+
+/**
+ * Previous NOC fill-ins stay `__` until that option is kept.
+ * Unused clauses keep `__` even if an old value was typed earlier.
+ */
+export function blankUnusedCatalogStrikeFieldsInHtml(
+  html: string,
+  fields: Record<string, string | undefined> | null | undefined
+): string {
+  const layouts = parseCatalogStrikeLayouts(html);
+  if (!layouts.length) return html;
+  const hidden = hiddenCatalogStrikeTokens(layouts, fields);
+  const fillInBares = new Set<string>();
+  for (const group of layouts) {
+    if (group.source !== "choice") continue;
+    for (const option of group.options) {
+      for (const token of option.fields) {
+        const bare = token.replace(/^\{\{|\}\}$/g, "").trim();
+        if (bare) fillInBares.add(bare);
+      }
+    }
+  }
+  if (!fillInBares.size) return html;
+
+  let out = html;
+  for (const bare of fillInBares) {
+    if (!hidden.has(bare) && !hidden.has(`{{${bare}}}`)) continue;
+    const spanRe = new RegExp(
+      `<span([^>]*\\bdata-letter-token\\s*=\\s*"${bare}"[^>]*)>[\\s\\S]*?<\\/span>`,
+      "gi"
+    );
+    out = out.replace(spanRe, (_full, attrs: string) => {
+      return `<span${stripLetterTokenAttrs(attrs)}>${UNUSED_STRIKE_FIELD_BLANK}</span>`;
+    });
+    out = out.split(`{{${bare}}}`).join(UNUSED_STRIKE_FIELD_BLANK);
+  }
+  return out;
 }
 
 function syntheticLetterFieldRow(
@@ -2624,6 +2889,8 @@ export type CatalogProjectSource = {
   application_created_at?: string | null;
   /** Profile metadata of the appointed Licensed Surveyor - NOCAS. */
   nocas_surveyor_meta?: JsonRecord | null;
+  /** Profile metadata of the appointed Architect for this project. */
+  nocas_architect_meta?: JsonRecord | null;
 };
 
 /** Format ISO / Date-parseable value as DD/MM/YYYY for catalog letter dates. */
@@ -2742,6 +3009,69 @@ export function findNocasSurveyorApplicant(applicants: unknown): JsonRecord | nu
   return (findConsultantApplicantInList(applicants, NOCAS_SURVEYOR_TYPE) as JsonRecord | undefined) ?? null;
 }
 
+/** Appointed Architect on the project roster. */
+export function findNocasArchitectApplicant(applicants: unknown): JsonRecord | null {
+  return (findConsultantApplicantInList(applicants, "Architect") as JsonRecord | undefined) ?? null;
+}
+
+export const NOCAS_A1_AUTH_TOKENS = [
+  "{{NOCAS_A1_AUTH_NAME}}",
+  "{{NOCAS_A1_AUTH_ADDRESS}}",
+  "{{NOCAS_A1_AUTH_MOBILE}}",
+  "{{NOCAS_A1_AUTH_EMAIL}}",
+] as const;
+
+export type NocasA1AuthToken = (typeof NOCAS_A1_AUTH_TOKENS)[number];
+
+export function isNocasA1AuthToken(
+  token: string | null | undefined
+): token is NocasA1AuthToken {
+  return (NOCAS_A1_AUTH_TOKENS as readonly string[]).includes(token ?? "");
+}
+
+/** Undertaking 1A Witness 1 / Witness 2 — typed by hand, including line breaks. */
+export function isNocasA1WitnessToken(token: string | null | undefined): boolean {
+  const bare = String(token ?? "")
+    .replace(/^\$|^\{\{|\}\}$/g, "")
+    .trim()
+    .toUpperCase();
+  return bare === "NOCAS_A1_W1" || bare === "NOCAS_A1_W2";
+}
+
+/** Undertaking 1A authorised person: appointed Architect, profile filling roster gaps. */
+export function nocasA1AuthFieldsFromArchitect(
+  row: JsonRecord | null | undefined,
+  meta?: JsonRecord | null
+): Record<NocasA1AuthToken, string> {
+  const empty = Object.fromEntries(NOCAS_A1_AUTH_TOKENS.map((token) => [token, ""])) as Record<
+    NocasA1AuthToken,
+    string
+  >;
+  if (!row && !meta) return empty;
+  const profile = meta ?? {};
+  const roster = row ?? {};
+  return {
+    "{{NOCAS_A1_AUTH_NAME}}": nocasSurveyorName(roster, profile),
+    "{{NOCAS_A1_AUTH_ADDRESS}}":
+      nocasSurveyorAddressLine(roster, profile) || nocasSurveyorAddressLine(profile),
+    "{{NOCAS_A1_AUTH_MOBILE}}": pickRosterText(
+      roster.contactNumber,
+      roster.contact_number,
+      roster.alternate_phone,
+      roster.mobile,
+      profile.alternate_phone,
+      profile.mobile,
+      profile.phone
+    ),
+    "{{NOCAS_A1_AUTH_EMAIL}}": pickRosterText(
+      roster.email,
+      roster.emailAddress,
+      roster.email_address,
+      profile.email
+    ),
+  };
+}
+
 export function nocasSurveyorUserId(row: JsonRecord | null | undefined): string {
   return row ? pickRosterText(row.user_id, row.userId) : "";
 }
@@ -2787,6 +3117,19 @@ function nocasSurveyorAddressLine(
     .map((line) => line.replace(/\s*\r?\n\s*/g, ", ").replace(/^-+|-+$/g, "").trim())
     .filter(Boolean)
     .join(", ");
+}
+
+/** City for Undertaking 1A Place, taken from the owner/developer address. */
+function nocasA1PlaceFromOwner(
+  applicants: JsonRecord[] | undefined,
+  project: CatalogProjectSource | null | undefined
+): string {
+  const row = pickApplicant(applicants, null, true);
+  const ownerCity = pickRosterText(pickCityPincodeFromRecord(row).city);
+  if (ownerCity) return matchPlaceCityFromHaystack(ownerCity) || ownerCity;
+  const fromOwnerAddress = matchPlaceCityFromHaystack(nocasSurveyorAddressLine(row));
+  if (fromOwnerAddress) return fromOwnerAddress;
+  return resolvePlaceFromProject(project);
 }
 
 /** Live profile name first; the roster `name` is a snapshot from when they were added. */
@@ -2889,6 +3232,34 @@ export function nocasSurveyorFieldsFromApplicant(
  * Signature / affidavit “Place:” city from project address / planning authority.
  * Prefers an explicit city named in property address or title (e.g. Mumbai).
  */
+/** Longer / more specific names first so “Navi Mumbai” wins over “Mumbai”. */
+const PLACE_CITY_NAMES = [
+  "Navi Mumbai",
+  "Greater Mumbai",
+  "Mumbai Suburban",
+  "Mumbai",
+  "Thane",
+  "Pune",
+  "Nagpur",
+  "Nashik",
+  "Aurangabad",
+  "Kalyan",
+  "Vasai",
+  "Virar",
+  "Panvel",
+] as const;
+
+function matchPlaceCityFromHaystack(haystack: string): string {
+  const text = haystack.trim();
+  if (!text) return "";
+  for (const city of PLACE_CITY_NAMES) {
+    if (new RegExp(`\\b${city.replace(/\s+/g, "\\s+")}\\b`, "i").test(text)) {
+      return city === "Mumbai Suburban" || city === "Greater Mumbai" ? "Mumbai" : city;
+    }
+  }
+  return "";
+}
+
 export function resolvePlaceFromProject(
   project: CatalogProjectSource | null | undefined
 ): string {
@@ -2907,27 +3278,8 @@ export function resolvePlaceFromProject(
     .filter(Boolean)
     .join("\n");
 
-  // Longer / more specific names first so “Navi Mumbai” wins over “Mumbai”.
-  const cities = [
-    "Navi Mumbai",
-    "Greater Mumbai",
-    "Mumbai Suburban",
-    "Mumbai",
-    "Thane",
-    "Pune",
-    "Nagpur",
-    "Nashik",
-    "Aurangabad",
-    "Kalyan",
-    "Vasai",
-    "Virar",
-    "Panvel",
-  ];
-  for (const city of cities) {
-    if (new RegExp(`\\b${city.replace(/\s+/g, "\\s+")}\\b`, "i").test(haystack)) {
-      return city === "Mumbai Suburban" || city === "Greater Mumbai" ? "Mumbai" : city;
-    }
-  }
+  const fromHaystack = matchPlaceCityFromHaystack(haystack);
+  if (fromHaystack) return fromHaystack;
 
   const authority = String(plot.planningAuthority ?? "").trim().toUpperCase();
   if (
@@ -3126,9 +3478,32 @@ export function resolveCatalogPlaceholderValue(
   const consultantName = resolveConsultantNameByPlaceholderId(placeholder.id, applicants);
   if (consultantName !== null) return consultantName;
 
+  const editableDefault = editableLetterFieldDefault(placeholder.token);
+  if (editableDefault) return editableDefault;
+
   if (isNocasSurveyorToken(placeholder.token)) {
     const surveyor = findNocasSurveyorApplicant(applicants);
     return nocasSurveyorFieldsFromApplicant(surveyor, project?.nocas_surveyor_meta)[
+      placeholder.token
+    ];
+  }
+  // Undertaking 1A correspondence line: owner/developer registered office, else residence.
+  if (
+    placeholder.id === "nocas_a1_address" ||
+    placeholder.token === "{{NOCAS_A1_ADDRESS}}"
+  ) {
+    return nocasSurveyorAddressLine(pickApplicant(applicants, null, true));
+  }
+  // Undertaking 1A Place: city from the same owner/developer office/residence line.
+  if (
+    placeholder.id === "nocas_a1_place" ||
+    placeholder.token === "{{NOCAS_A1_PLACE}}"
+  ) {
+    return nocasA1PlaceFromOwner(applicants, project);
+  }
+  if (isNocasA1AuthToken(placeholder.token)) {
+    const architect = findNocasArchitectApplicant(applicants);
+    return nocasA1AuthFieldsFromArchitect(architect, project?.nocas_architect_meta)[
       placeholder.token
     ];
   }
@@ -3641,6 +4016,22 @@ function formatPlotCsCtsToken(
 }
 
 /**
+ * AAI Site Elevation "Site / plot No.": `C.T.S. No. 1298 of Village – Kandivali`.
+ * Place labels match `labelForVillageDivisionField` on Project Details.
+ */
+function withNocasPlotVillage(plot: string, savePlot: JsonRecord | null | undefined): string {
+  const value = formatPlaceNameForPrint(stringifyCatalogValue(savePlot?.villageName));
+  if (!value) return plot;
+  const labels: Record<string, string> = {
+    "CS No.": "Division",
+    "CTS No.": "Village",
+    "F.P.No": "TPS schema",
+  };
+  const label = labels[String(savePlot?.plotBelongsTo ?? "").trim()] ?? "Village/Division";
+  return `${plot} of ${label} – ${value}`;
+}
+
+/**
  * Print place / village / division / TPS schema names in Title Case.
  * Stored keys stay UPPERCASE (e.g. `KURLA - 4`); print as `Kurla - 4`.
  * Words split on spaces, hyphens, and slashes; pure numbers stay as-is.
@@ -3873,6 +4264,9 @@ export function catalogPlaceholderFieldMap(
       if (!value) continue;
       value = formatPlotCsCtsToken(value, plotBelongs);
       if (!value) continue;
+      if (isNocasSurveyorType(applicantType)) {
+        value = withNocasPlotVillage(value, project?.save_plot_details);
+      }
       assignCatalogField(out, ph, value);
       continue;
     }
