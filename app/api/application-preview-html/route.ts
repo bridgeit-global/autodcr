@@ -32,12 +32,16 @@ import {
 } from "@/app/utils/personalIdentificationFields";
 import {
   applyCatalogStrikeGroupsToHtml,
+  blankUnusedCatalogStrikeFieldsInHtml,
   applyRepeatableTokenGridRowCountsFromPreviewFields,
   catalogDocumentShowsLetterhead,
   catalogDocumentShowsQrcode,
+  findNocasArchitectApplicant,
   findNocasSurveyorApplicant,
   isTokenGridInternalDraftKey,
+  NOCAS_A1_AUTH_TOKENS,
   NOCAS_SURVEYOR_TOKENS,
+  nocasA1AuthFieldsFromArchitect,
   applyEditableLetterFieldDefaults,
   nocasSurveyorFieldsFromApplicant,
   nocasSurveyorFirmFromApplicant,
@@ -240,6 +244,66 @@ async function fillNocasSurveyorFields(
     return next;
   } catch (err) {
     console.warn("[application-preview-html] NOCAS surveyor fill failed:", err);
+    return fields;
+  }
+}
+
+/** Fill Undertaking 1A authorisation tokens from the project's appointed Architect. */
+async function fillNocasA1ArchitectAuthFields(
+  fields: Record<string, string | undefined>,
+  projectId: string | undefined,
+  html: string
+): Promise<Record<string, string | undefined>> {
+  if (
+    !projectId?.trim() ||
+    !supabaseUrl ||
+    !supabaseServiceRoleKey ||
+    !NOCAS_A1_AUTH_TOKENS.some((token) => html.includes(token))
+  ) {
+    return fields;
+  }
+  try {
+    const admin = createClient(supabaseUrl, supabaseServiceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const roster = await fetchApplicantDetailsWithFallback(admin, projectId);
+    let architect = findNocasArchitectApplicant(roster?.applicants);
+    let architectUserId = nocasSurveyorUserId(architect);
+    if (!architectUserId) {
+      const { data: project } = await admin
+        .from("projects")
+        .select("applicant_details,architect_user_id")
+        .eq("id", projectId.trim())
+        .maybeSingle();
+      if (!architect) {
+        architect = findNocasArchitectApplicant(
+          (project?.applicant_details as { applicants?: unknown } | null)?.applicants
+        );
+        architectUserId = nocasSurveyorUserId(architect);
+      }
+      if (!architectUserId) {
+        architectUserId = String(project?.architect_user_id ?? "").trim();
+      }
+    }
+    let meta: Record<string, unknown> | null = null;
+    if (architectUserId) {
+      const { data: userData } = await admin.auth.admin.getUserById(architectUserId);
+      if (userData?.user) {
+        meta = (userData.user.user_metadata || {}) as Record<string, unknown>;
+        if (!meta.email && userData.user.email) meta.email = userData.user.email;
+      }
+    }
+    if (!architect && !meta) return fields;
+    const resolved = nocasA1AuthFieldsFromArchitect(architect, meta);
+    const next = { ...fields };
+    for (const token of NOCAS_A1_AUTH_TOKENS) {
+      if (resolved[token] && !String(next[token] ?? "").trim()) {
+        next[token] = resolved[token];
+      }
+    }
+    return next;
+  } catch (err) {
+    console.warn("[application-preview-html] Undertaking 1A architect fill failed:", err);
     return fields;
   }
 }
@@ -625,6 +689,29 @@ function stampLetterTokenAnchorsInHtml(html: string): string {
     if (/\bdata-letter-token\s*=\s*["'][^"']*["'][^>]*>\s*$/i.test(before)) return token;
     return `<span data-letter-token="${bare}" class="letter-token-hit">${token}</span>`;
   });
+  return out;
+}
+
+/** Print typed witness name/address on separate lines; empty witnesses stay blank. */
+function formatNocasA1WitnessBlocksInHtml(html: string): string {
+  if (!/NOCAS_A1_W[12]/i.test(html)) return html;
+  const blankLines = "<br><br><br>";
+  const isBlankWitness = (inner: string) => {
+    const text = inner
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/&nbsp;/gi, " ")
+      .replace(/<[^>]+>/g, "")
+      .trim();
+    return !text || /^\{\{NOCAS_A1_W[12]\}\}$/i.test(text);
+  };
+  let out = html.replace(
+    /<span\b([^>]*\bdata-letter-token\s*=\s*["'](NOCAS_A1_W[12])["'][^>]*)>([\s\S]*?)<\/span>/gi,
+    (full, attrs: string, _bare: string, inner: string) => {
+      if (isBlankWitness(inner)) return `<span${attrs}>${blankLines}</span>`;
+      return `<span${attrs}>${inner.replace(/\r\n|\r|\n/g, "<br>")}</span>`;
+    }
+  );
+  out = out.replace(/\{\{NOCAS_A1_W[12]\}\}/g, blankLines);
   return out;
 }
 
@@ -1208,6 +1295,11 @@ export async function POST(request: NextRequest) {
       body.projectId,
       mergedHtml
     );
+    fieldsForTemplate = await fillNocasA1ArchitectAuthFields(
+      fieldsForTemplate,
+      body.projectId,
+      mergedHtml
+    );
     fieldsForTemplate = await fillSalutationFromApplicantMetadata(
       fieldsForTemplate,
       body.projectId,
@@ -1301,7 +1393,9 @@ export async function POST(request: NextRequest) {
         fieldsForReplace,
         rosterRole
       );
+      finalHtml = blankUnusedCatalogStrikeFieldsInHtml(finalHtml, fieldsForReplace);
     }
+    finalHtml = formatNocasA1WitnessBlocksInHtml(finalHtml);
 
     const letterheadUrl = showLetterhead
       ? pickLetterheadUrlFromPreviewFields(fieldsForTemplate)

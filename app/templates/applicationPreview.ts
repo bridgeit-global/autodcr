@@ -2701,6 +2701,15 @@ function injectPaginatedStyles(
   .pagedjs_page_content .struck * {
     text-decoration: line-through !important;
   }
+  .pagedjs_page_content p.or,
+  .pagedjs_page_content .page > p.or,
+  .pagedjs_page_content main.page > p.or {
+    text-align: center !important;
+    text-align-last: center !important;
+    text-justify: auto !important;
+    font-weight: normal !important;
+    text-decoration: none !important;
+  }
   .pagedjs_page_content .strike-choice-store {
     display: none !important;
   }
@@ -3795,6 +3804,62 @@ ${applicationLetterTypographyRootCss()}
     margin: 0 !important;
     line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
     text-align: left !important;
+  }
+  .pagedjs_page_content .signer-block {
+    margin: 0 0 12px !important;
+    text-align: right !important;
+  }
+  .pagedjs_page_content .signer-block p {
+    margin: 0 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
+    text-align: right !important;
+    text-align-last: right !important;
+  }
+  .pagedjs_page_content .signer-block .dsc-stamp-slot,
+  .pagedjs_page_content .signer-block .dsc-stamp-slot--owner,
+  .pagedjs_page_content .signer-block .dsc-stamp-slot:empty,
+  .pagedjs_page_content .signer-block .dsc-stamp-slot--owner:empty {
+    display: block !important;
+    width: 180px !important;
+    height: 60px !important;
+    min-height: 60px !important;
+    margin: 8px 0 8px auto !important;
+    padding: 0 !important;
+    box-sizing: border-box !important;
+  }
+  .pagedjs_page_content .witness-head,
+  .pagedjs_page_content .closing > p.witness-head {
+    margin: 8px 0 6px !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
+    text-align: left !important;
+    font-weight: normal !important;
+  }
+  .pagedjs_page_content .witness-block {
+    margin: 0 0 10px !important;
+  }
+  .pagedjs_page_content .witness-line,
+  .pagedjs_page_content .closing p.witness-line {
+    margin: 0 !important;
+    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
+    text-align: left !important;
+  }
+  .pagedjs_page_content .witness-no {
+    display: inline-block !important;
+    min-width: 1.4em !important;
+    vertical-align: top !important;
+  }
+  .pagedjs_page_content .witness-text {
+    display: inline-block !important;
+    min-height: 4.5em !important;
+    vertical-align: top !important;
+    white-space: pre-line !important;
+    text-align: left !important;
+  }
+  .pagedjs_page_content .witness-sign-line {
+    width: 180px !important;
+    height: 18px !important;
+    margin: 2px 0 0 1.5em !important;
+    border-bottom: 1px solid #111 !important;
   }
   .pagedjs_page_content .closing .cc {
     margin-top: 0 !important;

@@ -142,7 +142,10 @@ import {
   catalogApplicantTypeForDocument,
   catalogConsultantSignsAppointment,
   catalogDocumentLetterheadSource,
+  findNocasArchitectApplicant,
   findNocasSurveyorApplicant,
+  isNocasA1AuthToken,
+  isNocasA1WitnessToken,
   isNocasSurveyorToken,
   nocasSurveyorUserId,
   catalogDocumentOptionLabel,
@@ -1741,7 +1744,7 @@ type PreviewHtmlCacheEntry = {
 };
 
 /** Bump when appointment/acceptance page layout CSS changes (invalidates in-session HTML cache). */
-const PREVIEW_HTML_LAYOUT_REV = "nocas-1a-owner-address-v87";
+const PREVIEW_HTML_LAYOUT_REV = "nocas-1a-or-center-v100";
 
 function previewHtmlCacheKey(
   catalogDocumentId: string | null | undefined,
@@ -4079,6 +4082,20 @@ export default function ApplicationDetailsPage() {
               );
             }
           }
+          let nocasArchitectMeta: Record<string, unknown> | null = null;
+          if (docPlaceholders.some((ph) => isNocasA1AuthToken(ph.token))) {
+            const architect = findNocasArchitectApplicant(
+              letterFieldApplicantDetails?.applicants
+            );
+            const architectId =
+              nocasSurveyorUserId(architect) ||
+              String(projectData.architect_user_id ?? "").trim();
+            if (architectId) {
+              nocasArchitectMeta = unwrapUserMetaRecord(
+                await fetchRawUserMetadataFromApi(null, [architectId])
+              );
+            }
+          }
           if (cancelled) return;
           const mapped = catalogPlaceholderFieldMap(
             docPlaceholders,
@@ -4107,6 +4124,7 @@ export default function ApplicationDetailsPage() {
                 null,
               application_created_at: applicationCreatedAt,
               nocas_surveyor_meta: nocasSurveyorMeta,
+              nocas_architect_meta: nocasArchitectMeta,
             },
             catalogApplicantTypeForDocument(
               variantDoc,
@@ -7173,6 +7191,27 @@ export default function ApplicationDetailsPage() {
                                   </label>
                                 ))}
                               </div>
+                            ) : isNocasA1WitnessToken(row.token) ? (
+                            <textarea
+                              data-letter-field-token={row.token}
+                              value={row.value}
+                              readOnly={row.readOnly}
+                              rows={3}
+                              ref={autosizeTextArea}
+                              onChange={(e) => {
+                                autosizeTextArea(e.currentTarget);
+                                if (!row.readOnly) handleLetterFieldChange(row, e.target.value);
+                              }}
+                              placeholder={row.readOnly ? undefined : "Name\nAddress"}
+                              aria-label={row.label}
+                              aria-readonly={row.readOnly || undefined}
+                              title={
+                                row.readOnly
+                                  ? "This value comes from the project and can’t be edited"
+                                  : undefined
+                              }
+                              className={inputClass(row.readOnly)}
+                            />
                             ) : (
                             <input
                               type="text"

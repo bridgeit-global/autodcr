@@ -1507,6 +1507,58 @@ export function applyCatalogStrikeGroupsToHtml(
   );
 }
 
+const UNUSED_STRIKE_FIELD_BLANK = "__";
+
+function stripLetterTokenAttrs(attrs: string): string {
+  return attrs
+    .replace(/\s*data-letter-token\s*=\s*"[^"]*"/gi, "")
+    .replace(/\s*class\s*=\s*"([^"]*)"/gi, (_full, cls: string) => {
+      const next = cls
+        .replace(/\bletter-token-hit\b/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      return next ? ` class="${next}"` : "";
+    });
+}
+
+/**
+ * Previous NOC fill-ins stay `__` until that option is kept.
+ * Unused clauses keep `__` even if an old value was typed earlier.
+ */
+export function blankUnusedCatalogStrikeFieldsInHtml(
+  html: string,
+  fields: Record<string, string | undefined> | null | undefined
+): string {
+  const layouts = parseCatalogStrikeLayouts(html);
+  if (!layouts.length) return html;
+  const hidden = hiddenCatalogStrikeTokens(layouts, fields);
+  const fillInBares = new Set<string>();
+  for (const group of layouts) {
+    if (group.source !== "choice") continue;
+    for (const option of group.options) {
+      for (const token of option.fields) {
+        const bare = token.replace(/^\{\{|\}\}$/g, "").trim();
+        if (bare) fillInBares.add(bare);
+      }
+    }
+  }
+  if (!fillInBares.size) return html;
+
+  let out = html;
+  for (const bare of fillInBares) {
+    if (!hidden.has(bare) && !hidden.has(`{{${bare}}}`)) continue;
+    const spanRe = new RegExp(
+      `<span([^>]*\\bdata-letter-token\\s*=\\s*"${bare}"[^>]*)>[\\s\\S]*?<\\/span>`,
+      "gi"
+    );
+    out = out.replace(spanRe, (_full, attrs: string) => {
+      return `<span${stripLetterTokenAttrs(attrs)}>${UNUSED_STRIKE_FIELD_BLANK}</span>`;
+    });
+    out = out.split(`{{${bare}}}`).join(UNUSED_STRIKE_FIELD_BLANK);
+  }
+  return out;
+}
+
 function syntheticLetterFieldRow(
   token: string,
   value: string,
@@ -2837,6 +2889,8 @@ export type CatalogProjectSource = {
   application_created_at?: string | null;
   /** Profile metadata of the appointed Licensed Surveyor - NOCAS. */
   nocas_surveyor_meta?: JsonRecord | null;
+  /** Profile metadata of the appointed Architect for this project. */
+  nocas_architect_meta?: JsonRecord | null;
 };
 
 /** Format ISO / Date-parseable value as DD/MM/YYYY for catalog letter dates. */
@@ -2955,6 +3009,69 @@ export function findNocasSurveyorApplicant(applicants: unknown): JsonRecord | nu
   return (findConsultantApplicantInList(applicants, NOCAS_SURVEYOR_TYPE) as JsonRecord | undefined) ?? null;
 }
 
+/** Appointed Architect on the project roster. */
+export function findNocasArchitectApplicant(applicants: unknown): JsonRecord | null {
+  return (findConsultantApplicantInList(applicants, "Architect") as JsonRecord | undefined) ?? null;
+}
+
+export const NOCAS_A1_AUTH_TOKENS = [
+  "{{NOCAS_A1_AUTH_NAME}}",
+  "{{NOCAS_A1_AUTH_ADDRESS}}",
+  "{{NOCAS_A1_AUTH_MOBILE}}",
+  "{{NOCAS_A1_AUTH_EMAIL}}",
+] as const;
+
+export type NocasA1AuthToken = (typeof NOCAS_A1_AUTH_TOKENS)[number];
+
+export function isNocasA1AuthToken(
+  token: string | null | undefined
+): token is NocasA1AuthToken {
+  return (NOCAS_A1_AUTH_TOKENS as readonly string[]).includes(token ?? "");
+}
+
+/** Undertaking 1A Witness 1 / Witness 2 — typed by hand, including line breaks. */
+export function isNocasA1WitnessToken(token: string | null | undefined): boolean {
+  const bare = String(token ?? "")
+    .replace(/^\$|^\{\{|\}\}$/g, "")
+    .trim()
+    .toUpperCase();
+  return bare === "NOCAS_A1_W1" || bare === "NOCAS_A1_W2";
+}
+
+/** Undertaking 1A authorised person: appointed Architect, profile filling roster gaps. */
+export function nocasA1AuthFieldsFromArchitect(
+  row: JsonRecord | null | undefined,
+  meta?: JsonRecord | null
+): Record<NocasA1AuthToken, string> {
+  const empty = Object.fromEntries(NOCAS_A1_AUTH_TOKENS.map((token) => [token, ""])) as Record<
+    NocasA1AuthToken,
+    string
+  >;
+  if (!row && !meta) return empty;
+  const profile = meta ?? {};
+  const roster = row ?? {};
+  return {
+    "{{NOCAS_A1_AUTH_NAME}}": nocasSurveyorName(roster, profile),
+    "{{NOCAS_A1_AUTH_ADDRESS}}":
+      nocasSurveyorAddressLine(roster, profile) || nocasSurveyorAddressLine(profile),
+    "{{NOCAS_A1_AUTH_MOBILE}}": pickRosterText(
+      roster.contactNumber,
+      roster.contact_number,
+      roster.alternate_phone,
+      roster.mobile,
+      profile.alternate_phone,
+      profile.mobile,
+      profile.phone
+    ),
+    "{{NOCAS_A1_AUTH_EMAIL}}": pickRosterText(
+      roster.email,
+      roster.emailAddress,
+      roster.email_address,
+      profile.email
+    ),
+  };
+}
+
 export function nocasSurveyorUserId(row: JsonRecord | null | undefined): string {
   return row ? pickRosterText(row.user_id, row.userId) : "";
 }
@@ -3000,6 +3117,19 @@ function nocasSurveyorAddressLine(
     .map((line) => line.replace(/\s*\r?\n\s*/g, ", ").replace(/^-+|-+$/g, "").trim())
     .filter(Boolean)
     .join(", ");
+}
+
+/** City for Undertaking 1A Place, taken from the owner/developer address. */
+function nocasA1PlaceFromOwner(
+  applicants: JsonRecord[] | undefined,
+  project: CatalogProjectSource | null | undefined
+): string {
+  const row = pickApplicant(applicants, null, true);
+  const ownerCity = pickRosterText(pickCityPincodeFromRecord(row).city);
+  if (ownerCity) return matchPlaceCityFromHaystack(ownerCity) || ownerCity;
+  const fromOwnerAddress = matchPlaceCityFromHaystack(nocasSurveyorAddressLine(row));
+  if (fromOwnerAddress) return fromOwnerAddress;
+  return resolvePlaceFromProject(project);
 }
 
 /** Live profile name first; the roster `name` is a snapshot from when they were added. */
@@ -3102,6 +3232,34 @@ export function nocasSurveyorFieldsFromApplicant(
  * Signature / affidavit “Place:” city from project address / planning authority.
  * Prefers an explicit city named in property address or title (e.g. Mumbai).
  */
+/** Longer / more specific names first so “Navi Mumbai” wins over “Mumbai”. */
+const PLACE_CITY_NAMES = [
+  "Navi Mumbai",
+  "Greater Mumbai",
+  "Mumbai Suburban",
+  "Mumbai",
+  "Thane",
+  "Pune",
+  "Nagpur",
+  "Nashik",
+  "Aurangabad",
+  "Kalyan",
+  "Vasai",
+  "Virar",
+  "Panvel",
+] as const;
+
+function matchPlaceCityFromHaystack(haystack: string): string {
+  const text = haystack.trim();
+  if (!text) return "";
+  for (const city of PLACE_CITY_NAMES) {
+    if (new RegExp(`\\b${city.replace(/\s+/g, "\\s+")}\\b`, "i").test(text)) {
+      return city === "Mumbai Suburban" || city === "Greater Mumbai" ? "Mumbai" : city;
+    }
+  }
+  return "";
+}
+
 export function resolvePlaceFromProject(
   project: CatalogProjectSource | null | undefined
 ): string {
@@ -3120,27 +3278,8 @@ export function resolvePlaceFromProject(
     .filter(Boolean)
     .join("\n");
 
-  // Longer / more specific names first so “Navi Mumbai” wins over “Mumbai”.
-  const cities = [
-    "Navi Mumbai",
-    "Greater Mumbai",
-    "Mumbai Suburban",
-    "Mumbai",
-    "Thane",
-    "Pune",
-    "Nagpur",
-    "Nashik",
-    "Aurangabad",
-    "Kalyan",
-    "Vasai",
-    "Virar",
-    "Panvel",
-  ];
-  for (const city of cities) {
-    if (new RegExp(`\\b${city.replace(/\s+/g, "\\s+")}\\b`, "i").test(haystack)) {
-      return city === "Mumbai Suburban" || city === "Greater Mumbai" ? "Mumbai" : city;
-    }
-  }
+  const fromHaystack = matchPlaceCityFromHaystack(haystack);
+  if (fromHaystack) return fromHaystack;
 
   const authority = String(plot.planningAuthority ?? "").trim().toUpperCase();
   if (
@@ -3354,6 +3493,19 @@ export function resolveCatalogPlaceholderValue(
     placeholder.token === "{{NOCAS_A1_ADDRESS}}"
   ) {
     return nocasSurveyorAddressLine(pickApplicant(applicants, null, true));
+  }
+  // Undertaking 1A Place: city from the same owner/developer office/residence line.
+  if (
+    placeholder.id === "nocas_a1_place" ||
+    placeholder.token === "{{NOCAS_A1_PLACE}}"
+  ) {
+    return nocasA1PlaceFromOwner(applicants, project);
+  }
+  if (isNocasA1AuthToken(placeholder.token)) {
+    const architect = findNocasArchitectApplicant(applicants);
+    return nocasA1AuthFieldsFromArchitect(architect, project?.nocas_architect_meta)[
+      placeholder.token
+    ];
   }
   if (placeholder.token === "{{CONSULTANT_FIRM}}" && isNocasSurveyorType(opts?.applicantType)) {
     return nocasSurveyorFirmFromApplicant(
