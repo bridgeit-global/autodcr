@@ -2697,6 +2697,13 @@ function injectPaginatedStyles(
     padding-left: 0 !important;
     box-sizing: border-box !important;
   }
+  .pagedjs_page_content .struck,
+  .pagedjs_page_content .struck * {
+    text-decoration: line-through !important;
+  }
+  .pagedjs_page_content .strike-choice-store {
+    display: none !important;
+  }
   /* Appointment narrative body — same first-line tab as supervision/forms. */
   .pagedjs_page_content p.opening,
   .pagedjs_page_content p.closing-line,

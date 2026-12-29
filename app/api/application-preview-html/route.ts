@@ -31,12 +31,14 @@ import {
   renderPersonalIdentificationFields,
 } from "@/app/utils/personalIdentificationFields";
 import {
+  applyCatalogStrikeGroupsToHtml,
   applyRepeatableTokenGridRowCountsFromPreviewFields,
   catalogDocumentShowsLetterhead,
   catalogDocumentShowsQrcode,
   findNocasSurveyorApplicant,
   isTokenGridInternalDraftKey,
   NOCAS_SURVEYOR_TOKENS,
+  applyEditableLetterFieldDefaults,
   nocasSurveyorFieldsFromApplicant,
   nocasSurveyorFirmFromApplicant,
   normalizePlotTypeLabelsInTemplateHtml,
@@ -46,6 +48,10 @@ import {
   nocasSurveyorUserId,
 } from "@/app/utils/applicationCatalog";
 import { fetchApplicantDetailsWithFallback } from "@/app/utils/resolveApplicantDetailsForProject";
+import {
+  primaryApplicantLabelFromRoster,
+  type ApplicantLike,
+} from "@/app/utils/projectAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -1232,6 +1238,7 @@ export async function POST(request: NextRequest) {
       await fillPersonalIdentificationFields(fieldsForReplace, body.projectId, mergedHtml)
     );
     Object.assign(fieldsForReplace, applyNocasElevationFields(fieldsForReplace, mergedHtml));
+    applyEditableLetterFieldDefaults(fieldsForReplace, mergedHtml);
 
     let finalHtml = finalizeHtmlAddressLines(
       removeEmptyAddressParagraphs(
@@ -1265,6 +1272,36 @@ export async function POST(request: NextRequest) {
     finalHtml = spaceNocasCoordinatesInHtml(finalHtml);
     finalHtml = renderPersonalIdentificationFields(finalHtml, fieldsForReplace);
     finalHtml = await fillPersonalIdentificationPhoto(finalHtml, body.projectId);
+    if (/\bdata-strike-group\s*=/.test(mergedHtml)) {
+      let rosterRole: "Owner" | "Developer" = "Owner";
+      const fieldRole = String(
+        fieldsForReplace["{{OWNER_OR_DEVELOPER}}"] ??
+          fieldsForReplace.OWNER_OR_DEVELOPER ??
+          ""
+      ).trim();
+      if (/^developer$/i.test(fieldRole)) rosterRole = "Developer";
+      if (body.projectId?.trim() && supabaseUrl && supabaseServiceRoleKey) {
+        try {
+          const admin = createClient(supabaseUrl, supabaseServiceRoleKey, {
+            auth: { persistSession: false, autoRefreshToken: false },
+          });
+          const roster = await fetchApplicantDetailsWithFallback(
+            admin,
+            body.projectId.trim()
+          );
+          rosterRole = primaryApplicantLabelFromRoster(
+            (roster?.applicants ?? []) as ApplicantLike[]
+          );
+        } catch (err) {
+          console.warn("[application-preview-html] strike roster fill failed:", err);
+        }
+      }
+      finalHtml = applyCatalogStrikeGroupsToHtml(
+        finalHtml,
+        fieldsForReplace,
+        rosterRole
+      );
+    }
 
     const letterheadUrl = showLetterhead
       ? pickLetterheadUrlFromPreviewFields(fieldsForTemplate)

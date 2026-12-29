@@ -155,7 +155,9 @@ import {
   groupCatalogTokenGridFieldRows,
   inferVisibleRepeatableRowCount,
   parseCatalogParticularsTableLayout,
+  parseCatalogStrikeLayouts,
   parseCatalogTokenGridLayouts,
+  hiddenCatalogStrikeTokens,
   repeatableGridMinRows,
   visibleRepeatableGridRowCount,
   parseTokenGridRowCountsDraft,
@@ -167,6 +169,7 @@ import {
   particularsLabelForLetterFieldRow,
   referenceLabelForLetterFieldRow,
   type CatalogParticularsTableLayout,
+  type CatalogStrikeGroup,
   type CatalogTokenGridLayout,
   fetchApplicationCatalogTypeByTitle,
   fetchCatalogSigningByTitle,
@@ -1738,7 +1741,7 @@ type PreviewHtmlCacheEntry = {
 };
 
 /** Bump when appointment/acceptance page layout CSS changes (invalidates in-session HTML cache). */
-const PREVIEW_HTML_LAYOUT_REV = "nocas-surveyor-profile-name-v80";
+const PREVIEW_HTML_LAYOUT_REV = "nocas-1a-owner-address-v87";
 
 function previewHtmlCacheKey(
   catalogDocumentId: string | null | undefined,
@@ -2454,6 +2457,7 @@ export default function ApplicationDetailsPage() {
   const [particularsTableLayout, setParticularsTableLayout] =
     useState<CatalogParticularsTableLayout | null>(null);
   const [tokenGridLayouts, setTokenGridLayouts] = useState<CatalogTokenGridLayout[]>([]);
+  const [strikeLayouts, setStrikeLayouts] = useState<CatalogStrikeGroup[]>([]);
   /** Visible body-row counts for repeatable token grids (`grid-0` → N). */
   const [tokenGridRowCounts, setTokenGridRowCounts] = useState<Record<string, number>>({});
   const tokenGridRowCountsRef = useRef<Record<string, number>>({});
@@ -2597,6 +2601,7 @@ export default function ApplicationDetailsPage() {
     setParticularsTableLayout(null);
     setTokenGridLayouts([]);
     tokenGridLayoutsRef.current = [];
+    setStrikeLayouts([]);
     // Counts restored from draft/session in the effect below — do not wipe the
     // per-doc session map or left pane comes back as 1 while preview cache keeps N.
     setTokenGridRowCounts({});
@@ -4140,6 +4145,7 @@ export default function ApplicationDetailsPage() {
           const grids = parseCatalogTokenGridLayouts(templateHtml);
           tokenGridLayoutsRef.current = grids;
           setTokenGridLayouts(grids);
+          setStrikeLayouts(parseCatalogStrikeLayouts(templateHtml));
           const mappedRows = buildCatalogLetterFieldRows(
             docPlaceholders,
             mapped,
@@ -4228,6 +4234,7 @@ export default function ApplicationDetailsPage() {
         setParticularsTableLayout(null);
         setTokenGridLayouts([]);
         tokenGridLayoutsRef.current = [];
+        setStrikeLayouts([]);
         tokenGridRowCountsRef.current = {};
         setTokenGridRowCounts({});
         setDetailsFieldRows([]);
@@ -4243,6 +4250,7 @@ export default function ApplicationDetailsPage() {
           setParticularsTableLayout(null);
           setTokenGridLayouts([]);
           tokenGridLayoutsRef.current = [];
+          setStrikeLayouts([]);
           tokenGridRowCountsRef.current = {};
           setTokenGridRowCounts({});
           setDetailsFieldRows([]);
@@ -6073,12 +6081,29 @@ export default function ApplicationDetailsPage() {
     }
     return hidden;
   }, [tokenGridLayouts, tokenGridRowCounts]);
+  const strikeFieldMap = useMemo(() => {
+    const map: Record<string, string> = { ...letterFieldOverrides };
+    for (const row of detailsFieldRows) {
+      map[row.token] = row.value;
+      if (row.legacyToken) map[row.legacyToken] = row.value;
+    }
+    return map;
+  }, [detailsFieldRows, letterFieldOverrides]);
+  const hiddenStrikeTokens = useMemo(
+    () => hiddenCatalogStrikeTokens(strikeLayouts, strikeFieldMap),
+    [strikeLayouts, strikeFieldMap]
+  );
+  const letterFieldHiddenByStrike = (row: CatalogLetterFieldRow) => {
+    const bare = row.token.replace(/^\{\{|\}\}$/g, "");
+    return hiddenStrikeTokens.has(row.token) || hiddenStrikeTokens.has(bare);
+  };
   const letterFieldFilled = (row: CatalogLetterFieldRow) => {
     if (row.readOnly) return true;
     const bare = row.token.replace(/^\{\{|\}\}$/g, "");
     if (hiddenRepeatableTokens.has(row.token) || hiddenRepeatableTokens.has(bare)) {
       return true;
     }
+    if (letterFieldHiddenByStrike(row)) return true;
     return row.value.trim().length > 0;
   };
   const canSaveDocument =
@@ -6577,11 +6602,14 @@ export default function ApplicationDetailsPage() {
                 const mirrorRows = useSectionMirror
                   ? buildCatalogMirrorFieldRows(section.rows)
                   : [];
+                const visibleSectionRows = section.rows.filter(
+                  (row) => !letterFieldHiddenByStrike(row)
+                );
                 const fieldCount = sectionGrid
                   ? section.rows.length
                   : useSectionMirror
                     ? mirrorRows.length
-                    : section.rows.length;
+                    : visibleSectionRows.length;
                 const inputClass = (readOnly: boolean) =>
                   readOnly
                     ? "field-sizing-content max-h-none w-full cursor-default resize-none overflow-hidden break-words rounded border border-transparent bg-transparent px-2 py-1.5 text-sm leading-snug text-slate-700 outline-none"
@@ -7087,7 +7115,20 @@ export default function ApplicationDetailsPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {section.rows.map((row, rowIndex) => (
+                      {visibleSectionRows.map((row, rowIndex) => {
+                        const rowBare = row.token.replace(/^\{\{|\}\}$/g, "");
+                        const strikeGroup = strikeLayouts.find(
+                          (group) =>
+                            group.source === "choice" &&
+                            group.token != null &&
+                            group.token.replace(/^\{\{|\}\}$/g, "") === rowBare
+                        );
+                        const selectedStrike = strikeGroup?.options.some(
+                          (option) => option.id === row.value
+                        )
+                          ? row.value
+                          : "";
+                        return (
                         <tr
                           key={row.id}
                           className={rowIndex % 2 === 0 ? "bg-white" : "bg-slate-50/70"}
@@ -7102,6 +7143,37 @@ export default function ApplicationDetailsPage() {
                             </span>
                           </th>
                           <td className="border-b border-slate-200 p-1.5 align-middle">
+                            {strikeGroup ? (
+                              <div
+                                className="flex flex-col gap-1 px-1 py-0.5"
+                                role="radiogroup"
+                                aria-label={row.label}
+                              >
+                                {strikeGroup.options.map((option, optionIndex) => (
+                                  <label
+                                    key={option.id}
+                                    className="flex cursor-pointer items-start gap-1.5 text-xs leading-snug text-slate-800"
+                                  >
+                                    <input
+                                      type="radio"
+                                      name={`strike-${row.id}`}
+                                      data-letter-field-token={
+                                        optionIndex === 0 ? row.token : undefined
+                                      }
+                                      checked={selectedStrike === option.id}
+                                      disabled={row.readOnly}
+                                      onChange={() => {
+                                        if (!row.readOnly) {
+                                          handleLetterFieldChange(row, option.id);
+                                        }
+                                      }}
+                                      className="mt-0.5"
+                                    />
+                                    <span>{option.label}</span>
+                                  </label>
+                                ))}
+                              </div>
+                            ) : (
                             <input
                               type="text"
                               data-letter-field-token={row.token}
@@ -7128,9 +7200,11 @@ export default function ApplicationDetailsPage() {
                               }
                               className={inputClass(row.readOnly)}
                             />
+                            )}
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
