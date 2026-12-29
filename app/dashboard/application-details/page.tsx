@@ -1738,7 +1738,7 @@ type PreviewHtmlCacheEntry = {
 };
 
 /** Bump when appointment/acceptance page layout CSS changes (invalidates in-session HTML cache). */
-const PREVIEW_HTML_LAYOUT_REV = "nocas-site-elevation-surveyor-v75";
+const PREVIEW_HTML_LAYOUT_REV = "nocas-surveyor-profile-name-v80";
 
 function previewHtmlCacheKey(
   catalogDocumentId: string | null | undefined,

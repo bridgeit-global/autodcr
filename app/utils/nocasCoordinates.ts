@@ -135,6 +135,57 @@ export function applyNocasElevationFields(
   return next;
 }
 
+// Widened spaces keep copied text separated and mirror the gaps in the input.
+const DMS_WORD_SPACING_EM = 0.35;
+const DMS_DISPLAY_SPACING = `word-spacing:${DMS_WORD_SPACING_EM}em;white-space:nowrap;display:inline-block;text-align:justify;text-align-last:justify`;
+
+// Bold Carlito/Calibri advance widths (em), the font forced on rendered documents.
+const DMS_DIGIT_EM = 0.507;
+const DMS_GLYPH_EM: Record<string, number> = {
+  N: 0.66,
+  S: 0.473,
+  E: 0.489,
+  W: 0.907,
+  "°": 0.343,
+  ".": 0.268,
+  "'": 0.235,
+  '"': 0.44,
+  " ": 0.227 + DMS_WORD_SPACING_EM,
+};
+
+const DMS_HTML_RE =
+  /(<span data-letter-token="NOCAS_(LAT|LONG)_\d+"[^>]*>)(?:([NSEW])\s+)?([\d.]+)°\s*([\d.]+)(?:&#39;|')\s*([\d.]+)(?:&quot;|")(<\/span>)/g;
+
+function dmsDisplayText(hemi: string | undefined, deg: string, min: string, sec: string): string {
+  return `${hemi ? `${hemi} ` : ""}${deg}° ${min}' ${sec}"`;
+}
+
+function dmsWidthEm(text: string): number {
+  let width = 0;
+  for (const char of text) width += DMS_GLYPH_EM[char] ?? DMS_DIGIT_EM;
+  return width;
+}
+
+/**
+ * Space out degrees, minutes and seconds in the rendered document. Every value
+ * in a column gets the width of the longest one, justified and centered in its
+ * cell, so the left and right edges line up across rows.
+ */
+export function spaceNocasCoordinatesInHtml(html: string): string {
+  const columnWidth: Record<string, number> = {};
+  for (const [, , kind, hemi, deg, min, sec] of html.matchAll(DMS_HTML_RE)) {
+    const width = dmsWidthEm(dmsDisplayText(hemi, deg, min, sec));
+    columnWidth[kind] = Math.max(columnWidth[kind] ?? 0, width);
+  }
+  return html.replace(DMS_HTML_RE, (_m, open, kind, hemi, deg, min, sec, close) => {
+    const width = (Math.ceil(columnWidth[kind] * 100) / 100 + 0.05).toFixed(2);
+    const text = dmsDisplayText(hemi, deg, min, sec)
+      .replace("'", "&#39;")
+      .replace('"', "&quot;");
+    return `${open}<span style="${DMS_DISPLAY_SPACING};width:${width}em">${text}</span>${close}`;
+  });
+}
+
 /** Highest elevation from the visible coordinate grid rows. */
 export function highestNocasElevationFromRows(
   rows: ReadonlyArray<{ token: string; value: string }>
