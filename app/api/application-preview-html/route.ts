@@ -11,7 +11,10 @@ import {
   isLegacySubAppointmentHtml,
   mergeBuildingProposalOfficerZoneParagraphs,
 } from "@/app/utils/cleanAppointmentLetterTypes";
-import { applyNocasElevationFields } from "@/app/utils/nocasCoordinates";
+import {
+  applyNocasElevationFields,
+  spaceNocasCoordinatesInHtml,
+} from "@/app/utils/nocasCoordinates";
 import { isNocasSurveyorType } from "@/app/utils/nocasSurveyorType";
 import {
   finalizeHtmlAddressLines,
@@ -35,6 +38,7 @@ import {
   isTokenGridInternalDraftKey,
   NOCAS_SURVEYOR_TOKENS,
   nocasSurveyorFieldsFromApplicant,
+  nocasSurveyorFirmFromApplicant,
   normalizePlotTypeLabelsInTemplateHtml,
   plotBelongsToFromPreviewFields,
   PLOT_BELONGS_TO_FIELD_KEY,
@@ -225,6 +229,8 @@ async function fillNocasSurveyorFields(
     for (const token of NOCAS_SURVEYOR_TOKENS) {
       if (resolved[token]) next[token] = resolved[token];
     }
+    const firm = nocasSurveyorFirmFromApplicant(surveyor, meta);
+    if (firm && html.includes("{{CONSULTANT_FIRM}}")) next["{{CONSULTANT_FIRM}}"] = firm;
     return next;
   } catch (err) {
     console.warn("[application-preview-html] NOCAS surveyor fill failed:", err);
@@ -1256,6 +1262,7 @@ export async function POST(request: NextRequest) {
         .replace(/<span[^>]*>\s*\{\{CONSULTANT_FIRM\}\}\s*<\/span>\s*<br\s*\/?>/gi, "")
         .replace(/\{\{CONSULTANT_FIRM\}\},?\s*/g, "");
     }
+    finalHtml = spaceNocasCoordinatesInHtml(finalHtml);
     finalHtml = renderPersonalIdentificationFields(finalHtml, fieldsForReplace);
     finalHtml = await fillPersonalIdentificationPhoto(finalHtml, body.projectId);
 

@@ -2789,6 +2789,50 @@ function nocasSurveyorAddressLine(
     .join(", ");
 }
 
+/** Live profile name first; the roster `name` is a snapshot from when they were added. */
+function nocasSurveyorName(row: JsonRecord, profile: JsonRecord): string {
+  return pickRosterText(
+    personNameFromApplicantRecord(profile),
+    row.name,
+    personNameFromApplicantRecord(row)
+  );
+}
+
+function nocasSurveyorEntityName(row: JsonRecord, profile: JsonRecord): string {
+  return pickRosterText(
+    ...[profile, row].flatMap((rec) => [
+      rec.entity_name,
+      rec.entityName,
+      rec.firm_name,
+      rec.firmName,
+      rec.company_name,
+      rec.companyName,
+    ])
+  );
+}
+
+/** Closing "For {{CONSULTANT_FIRM}}," — firm name, or the surveyor's name when there is none. */
+export function nocasSurveyorFirmFromApplicant(
+  row: JsonRecord | null | undefined,
+  meta?: JsonRecord | null
+): string {
+  if (!row) return "";
+  const profile = meta ?? {};
+  return nocasSurveyorEntityName(row, profile) || nocasSurveyorName(row, profile);
+}
+
+/** Put the surveyor's firm (entity_name) ahead of address lines 1–3. */
+function nocasSurveyorAddressWithEntity(row: JsonRecord, profile: JsonRecord): string {
+  const address = nocasSurveyorAddressLine(row, profile) || nocasSurveyorAddressLine(profile);
+  if (!address) return "";
+  const entityName = nocasSurveyorEntityName(row, profile).replace(/[,\s]+$/, "");
+  if (!entityName) return address;
+  const lowerAddress = address.toLowerCase();
+  const lowerEntity = entityName.toLowerCase();
+  if (lowerAddress === lowerEntity || lowerAddress.startsWith(`${lowerEntity},`)) return address;
+  return `${entityName}, ${address}`;
+}
+
 /**
  * NOCAS surveyor values from the project's Licensed Surveyor - NOCAS roster row,
  * with that person's profile metadata filling any gaps.
@@ -2811,9 +2855,8 @@ export function nocasSurveyorFieldsFromApplicant(
     profile.nocasSurveyorLicenseValidity
   );
   return {
-    "{{NOCAS_SURVEYOR}}": pickRosterText(row.name, personNameFromApplicantRecord(profile)),
-    "{{NOCAS_SURVEYOR_ADDRESS}}":
-      nocasSurveyorAddressLine(row, profile) || nocasSurveyorAddressLine(profile),
+    "{{NOCAS_SURVEYOR}}": nocasSurveyorName(row, profile),
+    "{{NOCAS_SURVEYOR_ADDRESS}}": nocasSurveyorAddressWithEntity(row, profile),
     "{{NOCAS_SURVEYOR_EMAIL}}": pickRosterText(
       row.email,
       row.emailAddress,
@@ -3088,6 +3131,12 @@ export function resolveCatalogPlaceholderValue(
     return nocasSurveyorFieldsFromApplicant(surveyor, project?.nocas_surveyor_meta)[
       placeholder.token
     ];
+  }
+  if (placeholder.token === "{{CONSULTANT_FIRM}}" && isNocasSurveyorType(opts?.applicantType)) {
+    return nocasSurveyorFirmFromApplicant(
+      findNocasSurveyorApplicant(applicants),
+      project?.nocas_surveyor_meta
+    );
   }
 
   if (placeholder.id === "applicant_age" || placeholder.token === "{{APPLICANT_AGE}}") {
