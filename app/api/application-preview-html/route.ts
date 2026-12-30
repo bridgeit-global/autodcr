@@ -50,6 +50,11 @@ import {
   PLOT_BELONGS_TO_FIELD_KEY,
   resolveCatalogDocumentForPreview,
   nocasSurveyorUserId,
+  fireBuildingRiseFromHeight,
+  fireOccupancyGroupFromBuildingType,
+  fireGrossConstructionAreaSqm,
+  fireFeeAmountFromGrossArea,
+  numberToDigitWords,
 } from "@/app/utils/applicationCatalog";
 import { fetchApplicantDetailsWithFallback } from "@/app/utils/resolveApplicantDetailsForProject";
 import {
@@ -91,8 +96,54 @@ async function fillBuildingHeightFieldsFromProject(
     fields.building_height ||
     ""
   ).trim();
-  if (existing || !projectId?.trim() || !supabaseUrl || !supabaseServiceRoleKey) {
-    return fields;
+  const withRise = (
+    next: Record<string, string | undefined>,
+    height: string
+  ): Record<string, string | undefined> => {
+    const rise = fireBuildingRiseFromHeight(height);
+    if (!rise) return next;
+    return {
+      ...next,
+      "{{FIRE_BUILDING_RISE}}": rise,
+      fire_building_rise: rise,
+    };
+  };
+  const withOccupancy = (
+    next: Record<string, string | undefined>,
+    buildingType: unknown
+  ): Record<string, string | undefined> => {
+    const occupancy = fireOccupancyGroupFromBuildingType(buildingType);
+    if (!occupancy) return next;
+    return {
+      ...next,
+      "{{FIRE_OCCUPANCY_GROUP}}": occupancy,
+      fire_occupancy_group: occupancy,
+    };
+  };
+  const withGrossConstructionArea = (
+    next: Record<string, string | undefined>,
+    buildingDetails: Record<string, unknown> | null
+  ): Record<string, string | undefined> => {
+    const area = fireGrossConstructionAreaSqm(buildingDetails);
+    if (!area) return next;
+    const filled: Record<string, string | undefined> = {
+      ...next,
+      "{{GROSS_BUILT_UP_AREA_SQM}}": area,
+      gross_built_up_area_sqm: area,
+    };
+    const say = numberToDigitWords(area.replace(/,/g, ""));
+    if (say) {
+      filled["{{GROSS_BUILT_UP_AREA_SAY_SQM}}"] = say;
+      filled.gross_built_up_area_say_sqm = say;
+    }
+    const scrutiny = fireFeeAmountFromGrossArea(area, 15.9);
+    const fireFee = fireFeeAmountFromGrossArea(area, 159);
+    if (scrutiny) filled["{{SCRUTINY_FEE_AMOUNT}}"] = scrutiny;
+    if (fireFee) filled["{{FIRE_SERVICE_FEE_AMOUNT}}"] = fireFee;
+    return filled;
+  };
+  if (!projectId?.trim() || !supabaseUrl || !supabaseServiceRoleKey) {
+    return existing ? withRise(fields, existing) : fields;
   }
   try {
     const admin = createClient(supabaseUrl, supabaseServiceRoleKey, {
@@ -107,18 +158,24 @@ async function fillBuildingHeightFieldsFromProject(
       data?.building_details && typeof data.building_details === "object"
         ? (data.building_details as Record<string, unknown>)
         : null;
-    const height = String(bd?.height ?? "").trim();
-    if (!height) return fields;
-    return {
-      ...fields,
-      "{{HEIGHT_OF_BUILDING}}": height,
-      "{{BUILDING_HEIGHT}}": height,
-      height_of_building: height,
-      building_height: height,
-    };
+    const height = existing || String(bd?.height ?? "").trim();
+    let next = fields;
+    if (height && !existing) {
+      next = {
+        ...next,
+        "{{HEIGHT_OF_BUILDING}}": height,
+        "{{BUILDING_HEIGHT}}": height,
+        height_of_building: height,
+        building_height: height,
+      };
+    }
+    if (height) next = withRise(next, height);
+    next = withOccupancy(next, bd?.buildingType);
+    next = withGrossConstructionArea(next, bd);
+    return next;
   } catch (err) {
     console.warn("[application-preview-html] building height fill failed:", err);
-    return fields;
+    return existing ? withRise(fields, existing) : fields;
   }
 }
 
@@ -142,7 +199,16 @@ async function fillArchitectContactFieldsFromProject(
 ): Promise<Record<string, string | undefined>> {
   const needEmail = !(fields["{{FIRE_ARCH_EMAIL}}"] || fields.fire_arch_email || "").trim();
   const needTel = !(fields["{{FIRE_ARCH_TEL_NO}}"] || fields.fire_arch_tel_no || "").trim();
-  if ((!needEmail && !needTel) || !projectId?.trim() || !supabaseUrl || !supabaseServiceRoleKey) {
+  const faxRaw = (fields["{{FIRE_ARCH_FAX_NO}}"] || fields.fire_arch_fax_no || "").trim();
+  const needFax = !faxRaw;
+  if ((!needEmail && !needTel && !needFax) || !projectId?.trim() || !supabaseUrl || !supabaseServiceRoleKey) {
+    if (needFax) {
+      return {
+        ...fields,
+        "{{FIRE_ARCH_FAX_NO}}": "-",
+        fire_arch_fax_no: "-",
+      };
+    }
     return fields;
   }
   try {
@@ -187,6 +253,10 @@ async function fillArchitectContactFieldsFromProject(
     if (needTel && tel) {
       next["{{FIRE_ARCH_TEL_NO}}"] = tel;
       next.fire_arch_tel_no = tel;
+    }
+    if (needFax) {
+      next["{{FIRE_ARCH_FAX_NO}}"] = "-";
+      next.fire_arch_fax_no = "-";
     }
     return next;
   } catch (err) {
@@ -1342,6 +1412,12 @@ export async function POST(request: NextRequest) {
     // Optional salutation: if the linked user's metadata has none, leave the space blank.
     if (mergedHtml.includes("{{SALUTATION}}") && !String(fieldsForReplace["{{SALUTATION}}"] ?? "").trim()) {
       finalHtml = finalHtml.replace(/\{\{SALUTATION\}\}\s*/g, "");
+    }
+    if (
+      mergedHtml.includes("{{NOCAS_A1_AUTH_SALUTATION}}") &&
+      !String(fieldsForReplace["{{NOCAS_A1_AUTH_SALUTATION}}"] ?? "").trim()
+    ) {
+      finalHtml = finalHtml.replace(/\{\{NOCAS_A1_AUTH_SALUTATION\}\}\s*/g, "");
     }
     if (
       mergedHtml.includes("{{SIGNATORY_DESIGNATION}}") &&

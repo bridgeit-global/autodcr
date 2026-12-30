@@ -180,6 +180,10 @@ import {
   fetchDocumentsForApplicationType,
   fetchResolvedPlaceholdersForApplication,
   filterCatalogPlaceholdersUsedInTemplate,
+  fireBuildingRiseFromHeight,
+  fireOccupancyGroupFromBuildingType,
+  fireGrossConstructionAreaSqm,
+  fireFeeAmountFromGrossArea,
   pickCatalogDocument,
   type ApplicationCatalogDocument,
   type ApplicationCatalogType,
@@ -1744,7 +1748,7 @@ type PreviewHtmlCacheEntry = {
 };
 
 /** Bump when appointment/acceptance page layout CSS changes (invalidates in-session HTML cache). */
-const PREVIEW_HTML_LAYOUT_REV = "nocas-1a-or-center-v100";
+const PREVIEW_HTML_LAYOUT_REV = "cfo-form-landscape-v108";
 
 function previewHtmlCacheKey(
   catalogDocumentId: string | null | undefined,
@@ -4020,9 +4024,16 @@ export default function ApplicationDetailsPage() {
           if (
             !buildingDetailsForCatalog ||
             (typeof buildingDetailsForCatalog === "object" &&
-              !String(
+              (!String(
                 (buildingDetailsForCatalog as { height?: unknown }).height ?? ""
-              ).trim())
+              ).trim() ||
+                !String(
+                  (buildingDetailsForCatalog as { buildingType?: unknown }).buildingType ?? ""
+                ).trim() ||
+                !String(
+                  (buildingDetailsForCatalog as { grossConstructionArea?: unknown })
+                    .grossConstructionArea ?? ""
+                ).trim()))
           ) {
             const { data: bdRow } = await supabase
               .from("projects")
@@ -4036,6 +4047,39 @@ export default function ApplicationDetailsPage() {
               setProjectData((prev) =>
                 prev ? { ...prev, building_details: fetched as PreviewProjectData["building_details"] } : prev
               );
+            }
+          }
+          if (
+            !String(
+              (buildingDetailsForCatalog as { height?: unknown } | null)?.height ?? ""
+            ).trim()
+          ) {
+            const { data: rpcData } = await supabase.rpc("get_project_for_preview", {
+              p_project_id: projectId,
+            });
+            const rpcDetails =
+              rpcData && typeof rpcData === "object" && !Array.isArray(rpcData)
+                ? (rpcData as { building_details?: Record<string, unknown> }).building_details
+                : null;
+            if (rpcDetails && typeof rpcDetails === "object") {
+              buildingDetailsForCatalog = rpcDetails;
+            }
+          }
+          if (
+            !String(
+              (buildingDetailsForCatalog as { height?: unknown } | null)?.height ?? ""
+            ).trim()
+          ) {
+            const { data: consultantRow } = await supabase.rpc(
+              "get_project_by_id_for_consultant",
+              { p_project_id: projectId }
+            );
+            const consultantDetails =
+              consultantRow && typeof consultantRow === "object" && !Array.isArray(consultantRow)
+                ? (consultantRow as { building_details?: Record<string, unknown> }).building_details
+                : null;
+            if (consultantDetails && typeof consultantDetails === "object") {
+              buildingDetailsForCatalog = consultantDetails;
             }
           }
           const letterFieldApplicantDetails = projectData.applicant_details as
@@ -4131,6 +4175,37 @@ export default function ApplicationDetailsPage() {
               catalogType.applicant_type
             )
           );
+          const catalogHeight = String(
+            (buildingDetailsForCatalog as { height?: unknown } | null)?.height ?? ""
+          ).trim();
+          if (catalogHeight) {
+            mapped["{{HEIGHT_OF_BUILDING}}"] = catalogHeight;
+            mapped.height_of_building = catalogHeight;
+            mapped["{{BUILDING_HEIGHT}}"] = catalogHeight;
+            const rise = fireBuildingRiseFromHeight(catalogHeight);
+            if (rise) {
+              mapped["{{FIRE_BUILDING_RISE}}"] = rise;
+              mapped.fire_building_rise = rise;
+            }
+          }
+          const occupancy = fireOccupancyGroupFromBuildingType(
+            (buildingDetailsForCatalog as { buildingType?: unknown } | null)?.buildingType
+          );
+          if (occupancy) {
+            mapped["{{FIRE_OCCUPANCY_GROUP}}"] = occupancy;
+            mapped.fire_occupancy_group = occupancy;
+          }
+          const grossArea = fireGrossConstructionAreaSqm(
+            buildingDetailsForCatalog as { grossConstructionArea?: unknown } | null
+          );
+          if (grossArea) {
+            mapped["{{GROSS_BUILT_UP_AREA_SQM}}"] = grossArea;
+            mapped.gross_built_up_area_sqm = grossArea;
+            const scrutiny = fireFeeAmountFromGrossArea(grossArea, 15.9);
+            const fireFee = fireFeeAmountFromGrossArea(grossArea, 159);
+            if (scrutiny) mapped["{{SCRUTINY_FEE_AMOUNT}}"] = scrutiny;
+            if (fireFee) mapped["{{FIRE_SERVICE_FEE_AMOUNT}}"] = fireFee;
+          }
           if (
             metadataSalutation &&
             docPlaceholders.some((ph) => ph.id === "salutation" || ph.token === "{{SALUTATION}}")

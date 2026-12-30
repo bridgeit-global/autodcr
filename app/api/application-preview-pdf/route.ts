@@ -416,6 +416,7 @@ async function htmlToPdfBuffer(
       pagesWrap.style.setProperty("padding", "0", "important");
       pagesWrap.style.setProperty("margin", "0", "important");
       pagesWrap.style.setProperty("background-color", "#ffffff", "important");
+      pagesWrap.style.setProperty("zoom", "1", "important");
     }
     document.querySelectorAll(".pagedjs_page").forEach((page) => {
       if (!(page instanceof HTMLElement)) return;
@@ -460,23 +461,36 @@ async function htmlToPdfBuffer(
     );
     const total = Math.max(pageCount, attrTotal);
     document.documentElement.setAttribute("data-app-page-total", String(total));
-    const hide = total <= 1;
-    document.querySelectorAll(".pagedjs_margin-bottom-center").forEach((box) => {
-      if (!(box instanceof HTMLElement)) return;
-      if (hide) {
-        box.style.setProperty("display", "none", "important");
-      } else {
-        box.style.removeProperty("display");
-      }
-    });
+    const formGrid = Boolean(document.querySelector(".form-grid"));
+    const hide = total <= 1 && !formGrid;
+    document
+      .querySelectorAll(".pagedjs_margin-bottom-center, .pagedjs_margin-bottom-right")
+      .forEach((box) => {
+        if (!(box instanceof HTMLElement)) return;
+        if (hide) {
+          box.style.setProperty("display", "none", "important");
+        } else {
+          box.style.removeProperty("display");
+        }
+      });
   });
   await waitFontsAndRasterSettle(page);
   await waitCssBackgroundImagesLoaded(page);
   await waitImgElementsLoaded(page);
   await waitNextPaintFrames(page);
 
+  const landscape = await page.evaluate(() => {
+    const root = getComputedStyle(document.documentElement);
+    const width = Number.parseFloat(root.getPropertyValue("--pagedjs-width"));
+    const height = Number.parseFloat(root.getPropertyValue("--pagedjs-height"));
+    if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
+      return width > height;
+    }
+    return Boolean(document.querySelector(".page-landscape, .form-grid"));
+  });
   const pdf = await page.pdf({
     format: "A4",
+    landscape,
     printBackground: true,
     preferCSSPageSize: true,
     margin: { top: "0", right: "0", bottom: "0", left: "0" },

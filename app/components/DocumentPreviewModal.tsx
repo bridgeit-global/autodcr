@@ -14,6 +14,48 @@ const ApplicationStoredPdfViewer = dynamic(() => import("./ApplicationStoredPdfV
 
 const IMAGE_URL_PATTERN = /\.(png|jpe?g|webp|gif|bmp)(\?|#|$)/i;
 
+/** Open the system print dialog for a generated PDF. Returns false if print cannot start. */
+function printPdfBlobUrl(url: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("aria-hidden", "true");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(failTimer);
+      window.setTimeout(() => iframe.remove(), 60_000);
+      resolve(ok);
+    };
+    iframe.onload = () => {
+      window.setTimeout(() => {
+        try {
+          const frameWindow = iframe.contentWindow;
+          if (!frameWindow) {
+            finish(false);
+            return;
+          }
+          frameWindow.focus();
+          frameWindow.print();
+          finish(true);
+        } catch {
+          finish(false);
+        }
+      }, 400);
+    };
+    iframe.onerror = () => finish(false);
+    const failTimer = window.setTimeout(() => finish(false), 15_000);
+    iframe.src = url;
+    document.body.appendChild(iframe);
+  });
+}
+
 type DocumentPreviewModalProps = {
   open: boolean;
   onClose: () => void;
@@ -115,6 +157,8 @@ export default function DocumentPreviewModal({
   const [mockSignApplied, setMockSignApplied] = useState(false);
   /** Mock Sign: covers inject + fonts + parent upload until the pipeline finishes. */
   const [signPipelineBusy, setSignPipelineBusy] = useState(false);
+  const [printBusy, setPrintBusy] = useState(false);
+  const [printError, setPrintError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) document.body.style.overflow = "hidden";
@@ -476,22 +520,45 @@ export default function DocumentPreviewModal({
   };
 
   const handlePrint = () => {
-    const win = iframeRef.current?.contentWindow;
-    if (!win) return;
-    try {
-      win.focus();
-      win.print();
-    } catch {
-      // Some browsers throw if the iframe document is still loading; retry once.
-      window.setTimeout(() => {
-        try {
-          win.focus();
-          win.print();
-        } catch {
-          /* ignore */
+    const html = htmlContent?.trim();
+    if (!html || printBusy) return;
+    setPrintBusy(true);
+    setPrintError(null);
+    void (async () => {
+      try {
+        // Browser iframe print defaults to portrait and places A4 landscape
+        // sheets on the top of the page. Chromium PDF keeps the CSS page size.
+        const response = await fetch("/api/application-preview-pdf", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ html }),
+        });
+        const contentType = response.headers.get("content-type") || "";
+        if (!response.ok || !contentType.includes("application/pdf")) {
+          throw new Error("PDF print failed");
         }
-      }, 200);
-    }
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        // Print the Chromium PDF so page size stays A4 landscape. Printing the
+        // HTML iframe lets the browser dialog rewrite those pages onto portrait.
+        const printed = await printPdfBlobUrl(url);
+        if (!printed) {
+          const base = (title || "document").replace(/\s*Preview\s*$/i, "").trim() || "document";
+          const slug = base.replace(/[^\w\s-]/g, "").replace(/\s+/g, "_") || "document";
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = `${slug}.pdf`;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }
+        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      } catch {
+        setPrintError("Could not prepare the print PDF. Try Print / Save as PDF again.");
+      } finally {
+        setPrintBusy(false);
+      }
+    })();
   };
 
   const deriveStoredPdfDownloadName = (): string => {
@@ -622,7 +689,7 @@ export default function DocumentPreviewModal({
                 {htmlContent && !fileUrl && !showDownloadPdf && (
                   <button
                     onClick={handlePrint}
-                    disabled={saveUiBusy}
+                    disabled={saveUiBusy || printBusy}
                     className={`h-9 px-3 rounded-lg text-sm font-semibold flex items-center gap-1.5 disabled:opacity-50 disabled:pointer-events-none ${BTN_PRIMARY}`}
                     aria-label="Print or save as PDF"
                     type="button"
@@ -642,8 +709,11 @@ export default function DocumentPreviewModal({
                       <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
                       <rect x="6" y="14" width="12" height="8" />
                     </svg>
-                    Print / Save as PDF
+                    {printBusy ? "Preparing PDF…" : "Print / Save as PDF"}
                   </button>
+                )}
+                {printError && (
+                  <span className="text-xs text-red-600 max-w-[220px] leading-snug">{printError}</span>
                 )}
                 {htmlContent && !fileUrl && onSave && !hideSaveButton && (
                   <button
@@ -743,7 +813,14 @@ export default function DocumentPreviewModal({
                 <div className="flex justify-center">
                   <div
                     className="rounded-xl bg-white border border-gray-200 overflow-hidden"
-                    style={{ width: "min(800px, calc(100vw - 2rem))", minHeight: "600px" }}
+                    style={{
+                      width:
+                        htmlContent.includes("page-landscape") ||
+                        htmlContent.includes("form-grid")
+                          ? "min(1120px, calc(100vw - 2rem))"
+                          : "min(800px, calc(100vw - 2rem))",
+                      minHeight: "600px",
+                    }}
                   >
                     <iframe
                       ref={iframeRef}

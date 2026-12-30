@@ -9,7 +9,10 @@ import {
 } from "@/app/lib/projectDocumentAutofill/utils";
 import { primaryApplicantLabelFromRoster } from "@/app/utils/projectAccess";
 import { lookupPlotWardOffice } from "@/app/utils/plotDropdownMapping";
-import { clientHonorificFromApplicant } from "@/app/utils/personSalutation";
+import {
+  clientHonorificFromApplicant,
+  normalizeSalutation,
+} from "@/app/utils/personSalutation";
 import { getProjectBaseTitle } from "@/app/utils/projectTitleProposal";
 import {
   applicantAgeFromDateOfBirth,
@@ -502,11 +505,15 @@ export function findPairedRemarksRow(
   valueRow: CatalogLetterFieldRow
 ): CatalogLetterFieldRow | undefined {
   if (isCatalogRemarksFieldRow(valueRow)) return undefined;
-  const candidates = new Set([
-    `${valueRow.id}_remarks`,
-    valueRow.id.replace(/_amount$/, "_remarks"),
-  ]);
-  return sectionRows.find((row) => candidates.has(row.id));
+  const candidates = new Set([`${valueRow.id}_remarks`]);
+  // Fee rows are `*_amount` / `*_remarks`; only rewrite when the suffix is present.
+  // A no-op replace would otherwise match the value row itself and echo fill into Remarks.
+  if (/_amount$/i.test(valueRow.id)) {
+    candidates.add(valueRow.id.replace(/_amount$/i, "_remarks"));
+  }
+  return sectionRows.find(
+    (row) => row.id !== valueRow.id && candidates.has(row.id)
+  );
 }
 
 export type CatalogMirrorFieldRow = {
@@ -798,8 +805,14 @@ export function parseCatalogParticularsTableLayout(
     const srCell = findSrCell(tr, cells);
     const srNo = parseSrNoFromCell(srCell);
     // Continuation rows omit the Sr cell when rowspan is used — remap column indices.
+    // Empty Sr cells on flattened continuation rows still occupy column 0.
     const colShift =
-      srNo == null && columns.sr != null && columns.particulars === 1 ? 1 : 0;
+      srNo == null &&
+      srCell == null &&
+      columns.sr != null &&
+      columns.particulars === 1
+        ? 1
+        : 0;
     const idx = (absolute: number | null): number | null => {
       if (absolute == null) return null;
       if (colShift === 0) return absolute;
@@ -2854,6 +2867,45 @@ function stringifyCatalogValue(value: unknown): string {
   return String(value).trim();
 }
 
+/** CFO form item 2: terrace height under 32 m is Low-Rise; 32 m and above is High-Rise. */
+export function fireBuildingRiseFromHeight(heightRaw: unknown): string {
+  const text = stringifyCatalogValue(heightRaw).replace(/,/g, "");
+  const match = text.match(/-?\d+(?:\.\d+)?/);
+  if (!match) return "";
+  const height = Number.parseFloat(match[0]);
+  if (!Number.isFinite(height)) return "";
+  return height < 32 ? "Low-Rise" : "High-Rise";
+}
+
+/** CFO form item 5: Building Details → Type, written as the NBC occupancy group. */
+export function fireOccupancyGroupFromBuildingType(typeRaw: unknown): string {
+  const text = stringifyCatalogValue(typeRaw);
+  if (!text) return "";
+  if (/^group\s+[a-z]\b/i.test(text)) return text;
+  const key = text.toLowerCase().replace(/\s+/g, " ").trim();
+  if (key === "residential") return "Group A Residential";
+  if (key === "educational") return "Group B Educational";
+  if (key === "institutional") return "Group C Institutional";
+  if (key === "assembly") return "Group D Assembly";
+  if (key === "business") return "Group E Business";
+  if (key === "mercantile") return "Group F Mercantile";
+  if (key === "industrial") return "Group G Industrial";
+  if (key === "storage") return "Group H Storage";
+  if (key === "hazardous") return "Group J Hazardous";
+  if (key === "commercial") return "Group E Business / Group F Mercantile";
+  if (key === "residential + commercial" || key === "mixed use") {
+    return "Group A Residential / Group E Business / Group F Mercantile";
+  }
+  return text;
+}
+
+/** Fire documents: Gross Built-up Area comes from Building Details → Gross Construction Area. */
+export function fireGrossConstructionAreaSqm(
+  buildingDetails: { grossConstructionArea?: unknown } | null | undefined
+): string {
+  return stringifyCatalogValue(buildingDetails?.grossConstructionArea);
+}
+
 /** Indian grouping without ₹, with `/-` (e.g. `1,74,900/-`) for Fire fee table amounts. */
 function formatFireFeeAmountInr(amount: number): string {
   if (!Number.isFinite(amount)) return "";
@@ -2866,6 +2918,13 @@ function formatFireFeeAmountInr(amount: number): string {
     withCommas = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ",") + "," + lastThree;
   }
   return `${rounded < 0 ? "-" : ""}${withCommas}/-`;
+}
+
+/** Fire fee amount for a gross construction area and a ₹/sq.m. rate. */
+export function fireFeeAmountFromGrossArea(areaRaw: unknown, rate: number): string {
+  const area = Number.parseFloat(stringifyCatalogValue(areaRaw).replace(/,/g, ""));
+  if (!Number.isFinite(area) || area <= 0 || !Number.isFinite(rate)) return "";
+  return formatFireFeeAmountInr(area * rate);
 }
 
 export type CatalogProjectSource = {
@@ -3015,6 +3074,7 @@ export function findNocasArchitectApplicant(applicants: unknown): JsonRecord | n
 }
 
 export const NOCAS_A1_AUTH_TOKENS = [
+  "{{NOCAS_A1_AUTH_SALUTATION}}",
   "{{NOCAS_A1_AUTH_NAME}}",
   "{{NOCAS_A1_AUTH_ADDRESS}}",
   "{{NOCAS_A1_AUTH_MOBILE}}",
@@ -3051,6 +3111,9 @@ export function nocasA1AuthFieldsFromArchitect(
   const profile = meta ?? {};
   const roster = row ?? {};
   return {
+    "{{NOCAS_A1_AUTH_SALUTATION}}":
+      normalizeSalutation(roster.salutation ?? roster.Salutation) ||
+      normalizeSalutation(profile.salutation ?? profile.Salutation),
     "{{NOCAS_A1_AUTH_NAME}}": nocasSurveyorName(roster, profile),
     "{{NOCAS_A1_AUTH_ADDRESS}}":
       nocasSurveyorAddressLine(roster, profile) || nocasSurveyorAddressLine(profile),
@@ -3595,17 +3658,32 @@ export function resolveCatalogPlaceholderValue(
         ) || stringifyCatalogValue(project?.architect_mobile)
       );
     }
-    // Provisional Fire NOC fee letter — Amount = fixed rate × Gross Plot Area.
+    if (placeholder.id === "fire_arch_fax_no" || placeholder.token === "{{FIRE_ARCH_FAX_NO}}") {
+      const arch = findArchitectOrLsApplicant(applicants);
+      return (
+        stringifyCatalogValue(arch?.fax ?? arch?.fax_no ?? arch?.faxNo) || "-"
+      );
+    }
+    if (
+      placeholder.id === "fire_building_rise" ||
+      placeholder.token === "{{FIRE_BUILDING_RISE}}"
+    ) {
+      return fireBuildingRiseFromHeight(project?.building_details?.height);
+    }
+    if (
+      placeholder.id === "fire_occupancy_group" ||
+      placeholder.token === "{{FIRE_OCCUPANCY_GROUP}}"
+    ) {
+      return fireOccupancyGroupFromBuildingType(project?.building_details?.buildingType);
+    }
+    // Provisional Fire NOC fee letter — Amount = fixed rate × Gross Construction Area.
     if (
       placeholder.id === "scrutiny_fee_amount" ||
       placeholder.token === "{{SCRUTINY_FEE_AMOUNT}}" ||
       placeholder.id === "fire_service_fee_amount" ||
       placeholder.token === "{{FIRE_SERVICE_FEE_AMOUNT}}"
     ) {
-      const areaRaw = stringifyCatalogValue(
-        project?.save_plot_details?.grossPlotArea ??
-          project?.save_plot_details?.gross_plot_area
-      );
+      const areaRaw = fireGrossConstructionAreaSqm(project?.building_details);
       const area = Number.parseFloat(areaRaw.replace(/,/g, ""));
       if (!Number.isFinite(area) || area <= 0) return "";
       const rate =
@@ -3637,6 +3715,15 @@ export function resolveCatalogPlaceholderValue(
           project?.save_plot_details?.plot_area
       );
       return numberToDigitWords(area);
+    }
+    // Area Certificate “Say …” — digit words of Building Details Gross Construction Area.
+    if (
+      placeholder.id === "gross_built_up_area_say_sqm" ||
+      placeholder.token === "{{GROSS_BUILT_UP_AREA_SAY_SQM}}"
+    ) {
+      const area = fireGrossConstructionAreaSqm(project?.building_details);
+      const numeric = area.replace(/,/g, "").match(/\d+(?:\.\d+)?/)?.[0] ?? "";
+      return numberToDigitWords(numeric);
     }
     // Owner plot-area affidavit date line uses the current date.
     if (
@@ -3890,6 +3977,14 @@ export function resolveCatalogPlaceholderValue(
         infoTitle
       );
       return base;
+    }
+    // Fire documents — Gross Built-up Area is Building Details Gross Construction Area,
+    // not Area Details Least Area / gross plot area.
+    if (
+      placeholder.id === "gross_built_up_area_sqm" ||
+      placeholder.token === "{{GROSS_BUILT_UP_AREA_SQM}}"
+    ) {
+      return fireGrossConstructionAreaSqm(project?.building_details);
     }
     // Building Details → Height (prefer direct read; avoids blank when bag path is stale).
     if (

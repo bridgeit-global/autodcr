@@ -424,19 +424,6 @@
     width: auto;
     max-width: 100%;
     table-layout: auto;
-    border-collapse: collapse;
-  }
-
-  .architect-block .signer-details td,
-  .consultant-block .signer-details td {
-    padding: 0;
-    line-height: 1.2;
-    vertical-align: top;
-  }
-
-  .architect-block .signer-details tr.architect-sign-date td,
-  .consultant-block .signer-details tr.architect-sign-date td {
-    padding-top: 1em;
   }
 
   .architect-block .signer-details .field-label,
@@ -445,7 +432,7 @@
     white-space: nowrap;
     text-align: left;
     font-weight: normal;
-    padding: 0 4px 0 0;
+    padding-right: 4px;
     vertical-align: top;
   }
 
@@ -455,7 +442,7 @@
     text-align: left;
     vertical-align: top;
     white-space: nowrap;
-    padding: 0 4px 0 0;
+    padding: 0.15em 4px 0.15em 0;
   }
 
   .architect-block .signer-details .field-value,
@@ -467,12 +454,16 @@
     vertical-align: top;
     word-break: break-word;
     overflow-wrap: anywhere;
-    padding: 0;
   }
 
   .architect-block .meta-line.architect-sign-date,
   .consultant-block .meta-line.architect-sign-date {
     margin-top: 1em;
+  }
+
+  .architect-block .signer-details tr.architect-sign-date td,
+  .consultant-block .signer-details tr.architect-sign-date td {
+    padding-top: 1em;
   }
 
   .architect-block .signer-details .signer-role,

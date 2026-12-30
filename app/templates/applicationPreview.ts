@@ -67,6 +67,11 @@ import {
   isTokenGridInternalDraftKey,
   pickCatalogDocument,
   formatCatalogDateDmy,
+  fireBuildingRiseFromHeight,
+  fireOccupancyGroupFromBuildingType,
+  fireGrossConstructionAreaSqm,
+  fireFeeAmountFromGrossArea,
+  numberToDigitWords,
   resolveArchitectOrLsRoleLabel,
   resolveCatalogDocumentForPreview,
   type ApplicationCatalogDocument,
@@ -1782,8 +1787,9 @@ const CONDITIONAL_APPLICATION_PAGE_NUMBERS_FN = `function __applyConditionalAppl
   var pages = document.querySelectorAll(".pagedjs_page");
   var total = pages.length;
   document.documentElement.setAttribute("data-app-page-total", String(total));
-  var hide = total <= 1;
-  document.querySelectorAll(".pagedjs_margin-bottom-center").forEach(function (box) {
+  var formGrid = Boolean(document.querySelector(".form-grid"));
+  var hide = total <= 1 && !formGrid;
+  document.querySelectorAll(".pagedjs_margin-bottom-center, .pagedjs_margin-bottom-right").forEach(function (box) {
     if (hide) {
       box.style.setProperty("display", "none", "important");
     } else {
@@ -1923,7 +1929,8 @@ function buildPagedPreviewStartScript(
       ".pagedjs_pages{display:block!important;padding:0!important;gap:0!important;margin:0!important;" +
       "width:auto!important;background:transparent!important;}" +
       ".pagedjs_page{margin:0!important;border:none!important;border-radius:0!important;" +
-      "box-shadow:none!important;overflow:hidden!important;}" +
+      "box-shadow:none!important;overflow:hidden!important;" +
+      "width:var(--pagedjs-width)!important;height:var(--pagedjs-height)!important;}" +
       ".pagedjs_sheet,.pagedjs_pagebox,.pagedjs_area{overflow:hidden!important;}" +
       ".pagedjs_margin-bottom,.pagedjs_margin-bottom-left,.pagedjs_margin-bottom-center," +
       ".pagedjs_margin-bottom-right,.pagedjs_margin-bottom-left-corner," +
@@ -1943,6 +1950,8 @@ function buildPagedPreviewStartScript(
       pagesWrap.style.setProperty("padding", "0", "important");
       pagesWrap.style.setProperty("margin", "0", "important");
       pagesWrap.style.setProperty("background-color", "transparent", "important");
+      // Preview zoom shrinks landscape sheets onto a portrait print page.
+      pagesWrap.style.setProperty("zoom", "1", "important");
     }
     document.querySelectorAll(".pagedjs_page").forEach(function (page) {
       page.style.setProperty("margin", "0", "important");
@@ -2105,7 +2114,25 @@ function buildPagedPreviewStartScript(
         __applyConditionalApplicationPageNumbers();
       }
       injectLetterheadFooterFixCss();
+      var printSizeStyle = document.getElementById("app-print-page-size");
+      if (!printSizeStyle) {
+        printSizeStyle = document.createElement("style");
+        printSizeStyle.id = "app-print-page-size";
+        document.head.appendChild(printSizeStyle);
+      }
+      printSizeStyle.textContent =
+        "@page{size:" +
+        (document.querySelector(".page-landscape, .form-grid") ? "A4 landscape" : "A4") +
+        ";margin:0;}" +
+        "@media print{@page{size:" +
+        (document.querySelector(".page-landscape, .form-grid") ? "A4 landscape" : "A4") +
+        ";margin:0;}}";
       window.addEventListener("beforeprint", stripPreviewChromeForPrint);
+      window.addEventListener("afterprint", function () {
+        var pagesWrap = document.querySelector(".pagedjs_pages");
+        if (pagesWrap) pagesWrap.style.removeProperty("zoom");
+        window.parent.postMessage({ type: "paged-preview-ready" }, "*");
+      });
       if (typeof __lockAppSavedPdfQr === "function") __lockAppSavedPdfQr();
       // Do not flip ready until letterhead pixels are decoded (or wait gives up).
       await waitLetterheadImageDecoded(LETTERHEAD_URL, 10000);
@@ -2484,11 +2511,11 @@ function injectPaginatedStyles(
      Too little → content sits on the logo; too much → empty band. Tuned once for
      appointment/acceptance/letterheaded forms — not per-application.
      show_letterhead with no URL still reserves this band (blank). */
-  /* CFO Building Details Word margins: top 14mm / right 17mm / bottom 16mm / left 11mm. */
-  const formGridMarginTop = "14mm";
-  const formGridMarginBottom = "16mm";
-  const formGridMarginLeft = "11mm";
-  const formGridMarginRight = "17mm";
+  /* CFO Building Details: A4 landscape, compact BMC form margins. */
+  const formGridMarginTop = "10mm";
+  const formGridMarginBottom = "14mm";
+  const formGridMarginLeft = "10mm";
+  const formGridMarginRight = "12mm";
   const pageMarginTopFirst = !reserveLetterheadChrome
     ? isFormGridSheet
       ? formGridMarginTop
@@ -2535,7 +2562,9 @@ function injectPaginatedStyles(
     ? isAuthorityAppointmentLetter || useLetterheadFirstPageClearance
       ? "5pt"
       : "6pt"
-    : "20pt";
+    : isFormGridSheet
+      ? "6pt"
+      : "20pt";
   const letterheadBgSize = hasLetterheadPaint
     ? `calc(100% + 24px) calc(100% - ${letterheadPageNumStrip})`
     : "";
@@ -3146,13 +3175,60 @@ ${applicationLetterTypographyRootCss()}
   `
     }
 
+  ${isFormGridSheet
+      ? `
+  /*
+   * Paged.js measures main.page before .pagedjs_page_content exists.
+   * Keep the particulars table splittable, but never split a row or cell —
+   * mid-row splits clip on A4 print and drop rowspan columns on later pages.
+   */
+  main.page.form-grid table.grid,
+  div.page.form-grid table.grid {
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+  }
+  main.page.form-grid table.grid tr,
+  main.page.form-grid table.grid td,
+  main.page.form-grid table.grid th,
+  div.page.form-grid table.grid tr,
+  div.page.form-grid table.grid td,
+  div.page.form-grid table.grid th {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  `
+      : ""
+    }
+
   /* Letterhead-safe A4 content frame.
      Reserve top/footer zones so flowing content does not overlap the printed
      letterhead branding/footer and naturally continues on page 2. */
   @page {
     size: ${pageSizeCss};
     margin: ${resolvedPageMarginTop} ${pageMarginRight} ${resolvedPageMarginBottom} ${pageMarginLeft};
-    @bottom-center {
+    ${
+      isFormGridSheet
+        ? `@bottom-left {
+      content: "BMC- CFO BUILDING DETAILS FORM 1 (For PASSIVE Fire Safety MEASURES)";
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 9pt;
+      font-weight: bold;
+      color: #111;
+      vertical-align: bottom;
+      padding-bottom: ${bottomCenterPadding};
+      padding-top: 0;
+    }
+    @bottom-right {
+      content: "Page " counter(page) " of " counter(pages);
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 10pt;
+      color: #111;
+      vertical-align: bottom;
+      padding-bottom: ${bottomCenterPadding};
+      padding-top: 0;
+    }
+    @bottom-center { content: none; }`
+        : `@bottom-center {
       content: "Page " counter(page) " of " counter(pages);
       font-family: 'Carlito', 'Calibri', 'Helvetica', sans-serif;
       font-size: var(--application-letter-note-font-size);
@@ -3161,6 +3237,7 @@ ${applicationLetterTypographyRootCss()}
       vertical-align: bottom;
       padding-bottom: ${bottomCenterPadding};
       padding-top: 0;
+    }`
     }
   }
   @page :first {
@@ -3176,7 +3253,29 @@ ${applicationLetterTypographyRootCss()}
   @page WordSection1 {
     size: ${pageSizeCss};
     margin: ${resolvedPageMarginTop} ${pageMarginRight} ${resolvedPageMarginBottom} ${pageMarginLeft};
-    @bottom-center {
+    ${
+      isFormGridSheet
+        ? `@bottom-left {
+      content: "BMC- CFO BUILDING DETAILS FORM 1 (For PASSIVE Fire Safety MEASURES)";
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 9pt;
+      font-weight: bold;
+      color: #111;
+      vertical-align: bottom;
+      padding-bottom: ${bottomCenterPadding};
+      padding-top: 0;
+    }
+    @bottom-right {
+      content: "Page " counter(page) " of " counter(pages);
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 10pt;
+      color: #111;
+      vertical-align: bottom;
+      padding-bottom: ${bottomCenterPadding};
+      padding-top: 0;
+    }
+    @bottom-center { content: none; }`
+        : `@bottom-center {
       content: "Page " counter(page) " of " counter(pages);
       font-family: 'Carlito', 'Calibri', 'Helvetica', sans-serif;
       font-size: var(--application-letter-note-font-size);
@@ -3184,6 +3283,7 @@ ${applicationLetterTypographyRootCss()}
       vertical-align: bottom;
       padding-bottom: ${bottomCenterPadding};
       padding-top: 0;
+    }`
     }
   }
   @page WordSection1:first {
@@ -3364,6 +3464,7 @@ ${applicationLetterTypographyRootCss()}
     clear: both !important;
     flex: 0 0 auto !important;
     width: var(--pagedjs-width) !important;
+    height: var(--pagedjs-height) !important;
     box-shadow: none !important;
     border: 1px solid #e5e7eb !important;
     border-radius: 12px !important;
@@ -3806,14 +3907,16 @@ ${applicationLetterTypographyRootCss()}
     text-align: left !important;
   }
   .pagedjs_page_content .signer-block {
-    margin: 0 0 12px !important;
-    text-align: right !important;
+    margin: 0 0 12px auto !important;
+    width: max-content !important;
+    max-width: 100% !important;
+    text-align: left !important;
   }
   .pagedjs_page_content .signer-block p {
     margin: 0 !important;
     line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
-    text-align: right !important;
-    text-align-last: right !important;
+    text-align: left !important;
+    text-align-last: left !important;
   }
   .pagedjs_page_content .signer-block .dsc-stamp-slot,
   .pagedjs_page_content .signer-block .dsc-stamp-slot--owner,
@@ -3823,7 +3926,7 @@ ${applicationLetterTypographyRootCss()}
     width: 180px !important;
     height: 60px !important;
     min-height: 60px !important;
-    margin: 8px 0 8px auto !important;
+    margin: 8px 0 !important;
     padding: 0 !important;
     box-sizing: border-box !important;
   }
@@ -4086,63 +4189,164 @@ ${applicationLetterTypographyRootCss()}
   }
   ${isFormGridSheet
         ? `
-  /* CFO / particulars grid: Arial; same 11pt + line-height as appointment letters. */
+  /* CFO Building Details: compact 10pt BMC form (exception to global 11pt / 1.5). */
   .pagedjs_page_content .form-grid,
   .pagedjs_page_content .form-grid * {
     font-family: Arial, Helvetica, sans-serif !important;
+  }
+  .pagedjs_page_content .form-grid table.grid {
+    break-inside: auto !important;
+    page-break-inside: auto !important;
   }
   .pagedjs_page_content,
   .pagedjs_page_content .page,
   .pagedjs_page_content main.page,
   .pagedjs_page_content main.page.form-grid {
-    font-size: var(--application-letter-body-font-size) !important;
-    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
+    font-size: 10pt !important;
+    line-height: 1.2 !important;
+  }
+  .pagedjs_page_content .form-grid .bmc-org {
+    margin: 0 !important;
+    font-size: 13pt !important;
+    font-weight: bold !important;
+    line-height: 1.2 !important;
+    text-align: center !important;
+  }
+  .pagedjs_page_content .form-grid .bmc-dept {
+    margin: 1px 0 3px !important;
+    font-size: 12pt !important;
+    font-weight: bold !important;
+    line-height: 1.2 !important;
+    text-align: center !important;
   }
   .pagedjs_page_content .form-grid .form-title {
-    margin: 0 0 8px !important;
-    font-size: var(--application-letter-title-font-size) !important;
-    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
+    margin: 0 !important;
+    font-size: 10pt !important;
+    font-weight: bold !important;
+    line-height: 1.2 !important;
+    text-align: center !important;
+    text-decoration: none !important;
+  }
+  .pagedjs_page_content .form-grid .form-note {
+    margin: 1px 0 6px !important;
+    font-size: 10pt !important;
+    line-height: 1.2 !important;
+    text-align: center !important;
   }
   .pagedjs_page_content .form-grid .grid {
     margin: 0 !important;
   }
   .pagedjs_page_content .form-grid .grid thead {
-    display: table-header-group !important;
+    display: table-row-group !important;
   }
-  .pagedjs_page_content .form-grid .grid tr {
-    break-inside: auto !important;
-    page-break-inside: auto !important;
+  .pagedjs_page_content .form-grid .grid tr,
+  .pagedjs_page_content .form-grid .grid td,
+  .pagedjs_page_content .form-grid .grid th {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
   .pagedjs_page_content .form-grid .grid th,
   .pagedjs_page_content .form-grid .grid td {
-    padding: 5px 6px !important;
-    font-size: var(--application-letter-body-font-size) !important;
-    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
+    padding: 2px 4px !important;
+    font-size: 10pt !important;
+    line-height: 1.2 !important;
+    border: 1px solid #111 !important;
+  }
+  .pagedjs_page_content .form-grid .grid th {
+    font-weight: bold !important;
+    font-style: italic !important;
+    text-align: center !important;
+    vertical-align: middle !important;
+  }
+  .pagedjs_page_content .form-grid .grid .sr {
+    width: 5% !important;
+    text-align: center !important;
+    vertical-align: middle !important;
   }
   .pagedjs_page_content .form-grid .grid .part {
-    width: 27% !important;
+    width: 23% !important;
   }
   .pagedjs_page_content .form-grid .grid .ref {
-    width: 20% !important;
+    width: 23% !important;
   }
   .pagedjs_page_content .form-grid .grid .fill {
-    width: 28% !important;
+    width: 30% !important;
+    text-align: center !important;
+    vertical-align: middle !important;
   }
   .pagedjs_page_content .form-grid .grid .rem {
-    width: 20% !important;
+    width: 19% !important;
+  }
+  .pagedjs_page_content .form-grid .grid td.part,
+  .pagedjs_page_content .form-grid .grid td.ref,
+  .pagedjs_page_content .form-grid .grid td.rem {
+    text-align: left !important;
+    vertical-align: top !important;
+    font-weight: normal !important;
+    font-style: normal !important;
+  }
+  .pagedjs_page_content .form-grid .grid .fill .value-bold,
+  .pagedjs_page_content .form-grid .grid .inner .value-bold {
+    font-weight: normal !important;
+  }
+  .pagedjs_page_content .form-grid .grid table.inner {
+    width: calc(100% + 8px) !important;
+    margin: -2px -4px !important;
+    border-collapse: collapse !important;
+  }
+  .pagedjs_page_content .form-grid .grid table.inner td,
+  .pagedjs_page_content .form-grid .grid table.inner th {
+    padding: 2px 3px !important;
+    font-size: 10pt !important;
+    line-height: 1.2 !important;
+    font-weight: normal !important;
+    font-style: normal !important;
+    text-align: center !important;
+    vertical-align: middle !important;
+  }
+  .pagedjs_page_content .form-grid .addr-line {
+    display: block !important;
+  }
+  .pagedjs_page_content .form-grid .certify {
+    margin: 8px 0 0 !important;
+    font-size: 10pt !important;
+    line-height: 1.2 !important;
+    text-align: left !important;
   }
   .pagedjs_page_content .form-grid .note {
-    font-size: var(--application-letter-note-font-size) !important;
-    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
+    margin: 8px 0 0 !important;
+    font-size: 10pt !important;
+    font-style: italic !important;
+    line-height: 1.2 !important;
   }
   .pagedjs_page_content .form-grid .closing,
   .pagedjs_page_content .form-grid .sig {
-    margin-top: 10px !important;
+    margin-top: 6px !important;
+  }
+  .pagedjs_page_content .form-grid .sig {
+    margin-left: auto !important;
+    width: 46% !important;
+    text-align: left !important;
   }
   .pagedjs_page_content .form-grid .closing > p,
-  .pagedjs_page_content .form-grid .sig > p {
-    font-size: var(--application-letter-body-font-size) !important;
-    line-height: ${APPLICATION_LETTER_LINE_HEIGHT_CSS} !important;
+  .pagedjs_page_content .form-grid .sig > p,
+  .pagedjs_page_content .form-grid .sig .signer-role {
+    font-size: 10pt !important;
+    line-height: 1.2 !important;
+    text-align: left !important;
+  }
+  .pagedjs_page_content .form-grid .sig .value-bold {
+    font-weight: normal !important;
+  }
+  .pagedjs_page_content .form-grid .sig .signer-role .value-bold {
+    font-weight: bold !important;
+  }
+  .pagedjs_margin-bottom-left,
+  .pagedjs_margin-bottom-right {
+    vertical-align: bottom !important;
+    overflow: visible !important;
+    padding-bottom: ${bottomCenterPadding} !important;
+    padding-top: 0 !important;
   }
   `
         : ""
@@ -4198,6 +4402,10 @@ ${applicationLetterTypographyRootCss()}
       outline: none !important;
       margin: 0 !important;
       overflow: hidden !important;
+      width: var(--pagedjs-width) !important;
+      height: var(--pagedjs-height) !important;
+      break-after: page;
+      page-break-after: always;
     }
     .pagedjs_sheet,
     .pagedjs_pagebox,
@@ -4735,6 +4943,32 @@ export async function fetchApplicationPreviewHtmlRaw(
       formValues["{{BUILDING_HEIGHT}}"] = height;
       formValues.building_height = height;
     }
+    const rise = fireBuildingRiseFromHeight(
+      height || formValues["{{HEIGHT_OF_BUILDING}}"] || formValues["{{BUILDING_HEIGHT}}"]
+    );
+    if (rise) {
+      formValues["{{FIRE_BUILDING_RISE}}"] = rise;
+      formValues.fire_building_rise = rise;
+    }
+    const occupancy = fireOccupancyGroupFromBuildingType(bd?.buildingType);
+    if (occupancy) {
+      formValues["{{FIRE_OCCUPANCY_GROUP}}"] = occupancy;
+      formValues.fire_occupancy_group = occupancy;
+    }
+    const grossArea = fireGrossConstructionAreaSqm(bd);
+    if (grossArea) {
+      formValues["{{GROSS_BUILT_UP_AREA_SQM}}"] = grossArea;
+      formValues.gross_built_up_area_sqm = grossArea;
+      const say = numberToDigitWords(grossArea.replace(/,/g, ""));
+      if (say) {
+        formValues["{{GROSS_BUILT_UP_AREA_SAY_SQM}}"] = say;
+        formValues.gross_built_up_area_say_sqm = say;
+      }
+      const scrutiny = fireFeeAmountFromGrossArea(grossArea, 15.9);
+      const fireFee = fireFeeAmountFromGrossArea(grossArea, 159);
+      if (scrutiny) formValues["{{SCRUTINY_FEE_AMOUNT}}"] = scrutiny;
+      if (fireFee) formValues["{{FIRE_SERVICE_FEE_AMOUNT}}"] = fireFee;
+    }
   }
   // Fire CFO — Architect email / telephone (roster or session consultant contact).
   {
@@ -4744,6 +4978,10 @@ export async function fetchApplicationPreviewHtmlRaw(
         formValues["{{FIRE_ARCH_EMAIL}}"] = email;
         formValues.fire_arch_email = email;
       }
+    }
+    if (!(formValues["{{FIRE_ARCH_FAX_NO}}"] || "").trim()) {
+      formValues["{{FIRE_ARCH_FAX_NO}}"] = "-";
+      formValues.fire_arch_fax_no = "-";
     }
     if (!(formValues["{{FIRE_ARCH_TEL_NO}}"] || "").trim()) {
       const tel = (source?.consultantMobile || "").trim();
